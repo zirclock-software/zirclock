@@ -22605,8 +22605,9 @@ class MainWindow(QMainWindow):
             # colaboradores, no como autores (ver el expediente de §7).
             # 2026-10-26: "Early reviewers" (más amable que "Beta testers",
             # pedido de Guillermo) y Víctor Leal Cuellar, que lo ha probado
-            # mucho.
-            "<p><b>Early reviewers:</b> Dr. Luigi A. Solari · Dr. Carlos "
+            # mucho. 2026-11-05: sin "Dr." para nadie, como en GitHub
+            # (pedido de Guillermo).
+            "<p><b>Early reviewers:</b> Luigi A. Solari · Carlos "
             "Ortega-Obregón · Víctor Leal Cuellar</p>"
             # 2026-10-19 (v3.0): GPL-3.0-or-later, decidida con la oficina de
             # derechos de autor. Este renglón es el "aviso legal apropiado"
@@ -22648,7 +22649,7 @@ class MainWindow(QMainWindow):
         Guillermo Espejo Bautista ·
         <a style="color:{accent};" href="mailto:gespejo@geociencias.unam.mx">gespejo@geociencias.unam.mx</a><br>
         <a style="color:{accent};" href="https://orcid.org/0000-0001-9206-5108">ORCID 0000-0001-9206-5108</a><br>
-        Early reviewers: Dr. Luigi A. Solari · Dr. Carlos Ortega-Obregón ·
+        Early reviewers: Luigi A. Solari · Carlos Ortega-Obregón ·
         Víctor Leal Cuellar
         </p>
 

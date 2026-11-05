@@ -37,7 +37,7 @@ system:
 
 | System | Download |
 |---|---|
-| **Windows** 10 / 11 (64-bit) | `ZirClock-3.2-windows-setup.exe` (arriving shortly — until then, `ZirClock-3.0-windows-setup.exe` from the v3.0 release) |
+| **Windows** 10 / 11 (64-bit) | `ZirClock-3.2-windows-setup.exe` |
 | **macOS** 14+, Apple Silicon | `ZirClock-3.2-arm64.dmg` |
 | **macOS** 13+, Intel | `ZirClock-3.2-intel.dmg` |
 
