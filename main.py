@@ -15,6 +15,7 @@
 # <https://www.gnu.org/licenses/>.
 
 import sys
+import math
 import os
 import contextlib
 # Fix macOS (Qt 6.11): el motor de íconos de Apple provoca un cierre (SIGTRAP)
@@ -1068,7 +1069,7 @@ class _ComposeAssignDialog(QDialog):
         self._rb_as_tab = QRadioButton("As shown in the tab")
         self._rb_as_tab.setToolTip(
             "The panel follows the tab's own view settings (sample/mode "
-            "chosen in Panel 5).")
+            "chosen in the tab).")
         self._rb_one = QRadioButton("One sample:")
         self._sample_combo = QComboBox()
         self._sample_combo.setMinimumWidth(140)
@@ -1143,7 +1144,7 @@ class _ComposeAssignDialog(QDialog):
         self._arrange_btn = QPushButton("Arrange in its tab…")
         self._arrange_btn.setObjectName("smallBtn")
         self._arrange_btn.setToolTip(
-            "Show this diagram in its Panel 5 tab at exactly the size, shape "
+            "Show this diagram in its Visualization tab at exactly the size, shape "
             "and text scale it has in this panel, so you can drag the legend "
             "(and other labels) where they fit.\nThe composition takes the "
             "new positions when you come back. Click 📏 in the tab to return "
@@ -1401,7 +1402,7 @@ class _ComposeInsetDialog(QDialog):
     @staticmethod
     def _clampf(txt, default):
         try:
-            return max(0.0, min(1.0, float(txt)))
+            return max(0.0, min(1.0, _typed_float(txt)))
         except (ValueError, TypeError):
             return default
 
@@ -1516,7 +1517,7 @@ class _ComposeTextDialog(QDialog):
 
     def accept(self):
         try:
-            size = max(4.0, min(200.0, float(self._size.text())))
+            size = max(4.0, min(200.0, _typed_float(self._size.text())))
         except (ValueError, TypeError):
             size = 12.0
         self.result = {
@@ -1595,11 +1596,11 @@ class _ComposeArrowDialog(QDialog):
 
     def accept(self):
         try:
-            w = max(0.2, min(20.0, float(self._w.text())))
+            w = max(0.2, min(20.0, _typed_float(self._w.text())))
         except (ValueError, TypeError):
             w = 1.6
         try:
-            hd = max(2.0, min(60.0, float(self._h.text())))
+            hd = max(2.0, min(60.0, _typed_float(self._h.text())))
         except (ValueError, TypeError):
             hd = 9.0
         self.result = {"color": self._color, "width": w, "head": hd}
@@ -1777,12 +1778,12 @@ class _P5LineDialog(QDialog):
 
     def accept(self):
         try:
-            w = max(0.2, min(20.0, float(self._w.text())))
+            w = max(0.2, min(20.0, _typed_float(self._w.text())))
         except (ValueError, TypeError):
             w = 1.6
         if self._kind is None:
             try:
-                hd = max(2.0, min(60.0, float(self._h.text())))
+                hd = max(2.0, min(60.0, _typed_float(self._h.text())))
             except (ValueError, TypeError):
                 hd = 12.0
             self.result = {"arrow": self._arrow.isChecked(),
@@ -1790,11 +1791,11 @@ class _P5LineDialog(QDialog):
                            "ls": self._ls.currentData()}
         else:
             try:
-                ang = float(self._angle.text()) % 360.0
+                ang = _typed_float(self._angle.text()) % 360.0
             except (ValueError, TypeError):
                 ang = 0.0
             try:
-                fa = max(0.0, min(1.0, float(self._fill_a.text())))
+                fa = max(0.0, min(1.0, _typed_float(self._fill_a.text())))
             except (ValueError, TypeError):
                 fa = 0.15
             self.result = {"color": self._color, "width": w, "angle": ang,
@@ -2532,6 +2533,28 @@ class _CompositionWindow(QWidget):
             self._refresh_sel_overlay()      # px de la selección con el DPI nuevo
         hbar.setValue(int(cx * self._view.width() - vp.width() / 2))
         vbar.setValue(int(cy * self._view.height() - vp.height() / 2))
+
+    def _fit_page(self):
+        """R8 (2027-01-01): la página completa a la vista."""
+        vp = self._scroll.maximumViewportSize()
+        w, h = self._view.width(), self._view.height()
+        if w < 2 or h < 2:
+            return
+        self._apply_zoom(min((vp.width() - 4) / w, (vp.height() - 4) / h))
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not getattr(self, "_fitted_once", False):
+            # Con el tamaño ya definitivo; solo al abrir: luego el zoom es
+            # del usuario.
+            self._fitted_once = True
+            QTimer.singleShot(0, self._fit_on_open)
+
+    def _fit_on_open(self):
+        try:
+            self._fit_page()
+        except RuntimeError:
+            pass                         # se cerró antes
 
     def eventFilter(self, obj, ev):
         """§53: zoom del preview — Ctrl/⌘ + rueda (Windows/Mac) y el gesto de
@@ -3431,9 +3454,9 @@ class _CompositionWindow(QWidget):
     def _on_page_edited(self):
         cfg = self._cfg()
         try:
-            pw = min(30.0, max(3.0, float(self._pw_edit.text())))
-            ph = min(30.0, max(3.0, float(self._ph_edit.text())))
-            dpi = min(1200, max(72, int(float(self._dpi_edit.text()))))
+            pw = min(30.0, max(3.0, _typed_float(self._pw_edit.text())))
+            ph = min(30.0, max(3.0, _typed_float(self._ph_edit.text())))
+            dpi = min(1200, max(72, int(_typed_float(self._dpi_edit.text()))))
         except ValueError:
             self._pw_edit.setText(f"{cfg.get('page_w_in', 7.5):g}")
             self._ph_edit.setText(f"{cfg.get('page_h_in', 6.0):g}")
@@ -3595,12 +3618,25 @@ class _CompositionWindow(QWidget):
             filters)
         if not path:
             return
-        fmt = ("svg" if ".svg" in sel or path.lower().endswith(".svg")
-               else "png" if ".png" in sel or path.lower().endswith(".png")
-               else "pdf")
+        # La extensión ESCRITA manda sobre el filtro del diálogo.
+        fmt = next((e for e in ("pdf", "svg", "png")
+                    if path.lower().endswith("." + e)), None)
+        if fmt is None:
+            fmt = ("svg" if ".svg" in sel else "png" if ".png" in sel
+                   else "pdf")
         if not path.lower().endswith("." + fmt):
             path += "." + fmt
-        ok = self.mw._export_composition(cfg, path, fmt)
+        try:
+            ok = self.mw._export_composition(cfg, path, fmt)
+        except Exception as e:                      # noqa: BLE001
+            # Archivo abierto en otro programa (Windows), carpeta sin permiso,
+            # disco lleno…: decirlo. Sin esto la excepción salía del slot y
+            # PyQt CERRABA la app con el trabajo sin guardar.
+            QMessageBox.critical(self, "Export failed",
+                                 f"Could not write the file:\n{e}")
+            self.raise_()
+            self.activateWindow()
+            return
         self.mw.statusBar().showMessage(
             f"Composition exported to {path}" if ok
             else "Export failed — unsupported format.", 6000)
@@ -4552,6 +4588,11 @@ REE_NORM_MAP = {rid: vals for rid, _lbl, vals in REE_NORM_REFS}
 # (2026-07-22) SIN vol/páginas (él los completa). El generador SIEMPRE avisa de
 # verificar cada referencia contra la fuente original antes de publicar.
 _METHODS_REFS = {
+    "chew2011": "Chew, D.M., Sylvester, P.J., Tubrett, M.N. (2011) U–Pb and "
+        "Th–Pb dating of apatite by LA-ICPMS. Chemical Geology 280, 200–216.",
+    "stacey1975": "Stacey, J.S., Kramers, J.D. (1975) Approximation of "
+        "terrestrial lead isotope evolution by a two-stage model. Earth and "
+        "Planetary Science Letters 26, 207–221.",
     "galbraith1988": "Galbraith, R.F. (1988) Graphical display of estimates "
         "having differing standard errors. Technometrics 30, 271–281.",
     "galbraith1990": "Galbraith, R.F. (1990) The radial plot: graphical "
@@ -4605,7 +4646,8 @@ _METHODS_REFS = {
         "thermometers. Contributions to Mineralogy and Petrology 154, 429–437.",
     "crisp2023": "Crisp, L.J., Berry, A.J., Burnham, A.D., Miller, L.A., "
         "Newville, M. (2023) The Ti-in-zircon thermometer revised: the effect of "
-        "pressure in the Ti site in zircon. Geochimica et Cosmochimica Acta.",
+        "pressure on the Ti site in zircon. Geochimica et Cosmochimica Acta "
+        "360, 241–258.",
     "sunmcd1989": "Sun, S.-s., McDonough, W.F. (1989) Chemical and isotopic "
         "systematics of oceanic basalts: implications for mantle composition and "
         "processes. In: Saunders, A.D., Norry, M.J. (eds.) Magmatism in the Ocean "
@@ -4757,9 +4799,23 @@ consistent — commonly the ²⁰⁷Pb/²⁰⁶Pb age is quoted more precisely t
 allows — it tends to the extreme and is capped at |ρ|&nbsp;=&nbsp;0.9999. Table 2
 labels each value with its origin (<i>From Table 1</i> / <i>Derived from age
 uncertainties</i>), and the status bar reports how many analyses needed the fallback.</p>
+<p style="font-size:12.5pt; line-height:150%;"><b>When ²⁰⁷Pb/²⁰⁶Pb is not entered.</b>
+The same identity then gives the ratio itself, and ρ enters its uncertainty
+(s&nbsp;=&nbsp;relative errors):</p>
+<p align="center" style="font-size:13pt;">s²<sub>7/6</sub>&nbsp;=&nbsp;s²<sub>7/35</sub>&nbsp;+&nbsp;s²<sub>6/38</sub>&nbsp;&minus;&nbsp;2&nbsp;ρ&nbsp;s<sub>7/35</sub>&nbsp;s<sub>6/38</sub></p>
+<p style="font-size:12.5pt; line-height:150%;">The error that the two ratios share
+cancels when one is divided by the other: with s<sub>7/35</sub>&nbsp;=&nbsp;1.08%,
+s<sub>6/38</sub>&nbsp;=&nbsp;1.00% and ρ&nbsp;=&nbsp;0.93, s<sub>7/6</sub> is 0.40%, not the
+1.47% of uncorrelated errors. If <i>Rho</i> is empty or outside [−1,&nbsp;1], ZirClock
+uses ρ&nbsp;=&nbsp;0, which for the usual positive ρ makes the ²⁰⁷Pb/²⁰⁶Pb uncertainty too
+large; Table 2 says so in the tooltip of that cell, and Data QA lists the analyses whose
+best age is affected. In that case the three ages carry no information about ρ either, so
+the reconstructed value is close to zero. A measured ²⁰⁷Pb/²⁰⁶Pb with its ±2σ is always
+used as entered.</p>
 <p style="font-size:12.5pt; line-height:150%;"><b>What ρ affects.</b> The shape and tilt
-of every 2σ uncertainty ellipse, the concordia-age calculation and the concordance test, and
-the weights of the York (2004) discordia regression — so supplying the measured value
+of every 2σ uncertainty ellipse, the concordia-age calculation and the concordance test,
+the weights of the York (2004) discordia regression and, when ²⁰⁷Pb/²⁰⁶Pb is not entered,
+the uncertainty of its age — so supplying the measured value
 is worth the trouble whenever the laboratory reports it.</p>
 """
     return html, res
@@ -4944,7 +5000,7 @@ the curve), while an <b>imprecise</b> one at the same distance is <i>concordant<
 analyses the same distance below concordia. The precise one (red) does not reach the
 curve at 1.96σ → discordant; the imprecise one (green) overlaps it → concordant.</p>
 <p style="font-size:12.5pt; line-height:150%;"><b>Note.</b> The ellipses drawn on
-ZirClock's concordia diagrams are 95% confidence regions for the two ratios
+ZirClock's concordia diagrams are, by default, 95% confidence regions for the two ratios
 jointly (χ² with two degrees of freedom, 2.45σ), slightly larger than the 1.96σ
 ellipse of this test. An analysis whose drawn ellipse only grazes the curve can
 therefore still have P between 1.4% and 5%.</p>
@@ -5164,8 +5220,21 @@ Schematic relative precision of the two chronometers versus age. They cross near
 ZirClock applies a single crossover cutoff (default <b>1500 Ma</b>, editable): the
 <b>preferred (best) age</b> is the ²⁰⁶Pb/²³⁸U date when it is at or below the cutoff,
 and the ²⁰⁷Pb/²⁰⁶Pb date when it is above. This preferred age is what feeds the
-reliability column, the weighted means (&sect;{n - 2}) and every Panel&nbsp;5 diagram
+reliability column, the weighted means (&sect;{n - 2}) and every diagram
 that plots "Best age".</p>
+<p style="font-size:12.5pt; line-height:150%;"><b>Common-Pb correction
+(optional).</b> In LA-ICP-MS the ²⁰⁴Pb signal is masked by ²⁰⁴Hg, so ZirClock uses
+the <b>²⁰⁷Pb method</b> (Chew et al. 2011, appendix A). The fraction of common
+²⁰⁶Pb is <i>f</i>&nbsp;=&nbsp;(<i>m</i>&nbsp;−&nbsp;<i>r</i>*)&nbsp;/&nbsp;(<i>c</i>&nbsp;−&nbsp;<i>r</i>*),
+where <i>m</i> is the measured ²⁰⁷Pb/²⁰⁶Pb, <i>c</i> that of the common Pb and
+<i>r</i>* the radiogenic one of a concordant grain of age <i>t</i>; the corrected
+age satisfies (1&nbsp;−&nbsp;<i>f</i>)&nbsp;·&nbsp;²⁰⁶Pb/²³⁸U&nbsp;=&nbsp;e<sup>λ₂₃₈t</sup>&nbsp;−&nbsp;1.
+Since <i>r</i>* depends on <i>t</i>, it is solved by iteration. By default
+<i>c</i> comes from the two-stage model of Stacey and Kramers (1975) at the age of
+the grain, with a 5% uncertainty (2σ). The ±2σ of the corrected age combines the
+two measured ratios, their correlation and <i>c</i>. The method <b>assumes
+concordance</b>: in a grain with Pb loss or an inherited core, that discordance
+would be read as common Pb.</p>
 """
     return html, res
 
@@ -5260,7 +5329,7 @@ back-projects the measured ratio with the grain's own (Lu/Hf) until it meets the
 depleted-mantle line:</p>
 <p align="center"><img src="s{n}_tdm" width="330"/></p>
 <p style="font-size:12.5pt; line-height:150%;">Two depleted-mantle references are
-offered (Panel&nbsp;4&nbsp;▸&nbsp;Hf): the classic line of Blichert-Toft &amp;
+offered (Hf, in the left rail): the classic line of Blichert-Toft &amp;
 Albarède (1997), and that of <b>Vervoort &amp; Kemp (2025)</b>, which stays
 chondritic until 3.8&nbsp;Ga and then evolves in a single stage to εHf&nbsp;=&nbsp;+18
 today (R<sub>DM</sub>&nbsp;=&nbsp;0.283294, (Lu/Hf)<sub>DM</sub>&nbsp;=&nbsp;0.04052).
@@ -5401,7 +5470,7 @@ the Oddo–Harkins effect). Dividing each element by a <b>chondrite</b> referenc
 removes that sawtooth and reveals the petrological signal:</p>
 <p align="center"><img src="s{n}_norm" width="230"/></p>
 <p style="font-size:12.5pt; line-height:150%;">ZirClock normalizes to a chondrite
-reference chosen in Panel&nbsp;4 (Sun &amp; McDonough 1989, Boynton 1984, or
+reference chosen in Trace (Sun &amp; McDonough 1989, Boynton 1984, or
 McDonough &amp; Sun 1995) and plots La&nbsp;→&nbsp;Lu on a log scale — the
 <b>spider</b> pattern. Zircon is characteristically depleted in light REE, enriched
 in heavy REE, with a <b>positive Ce</b> and a <b>negative Eu</b> anomaly:</p>
@@ -5491,13 +5560,20 @@ the analytical error. ZirClock uses Silverman's robust rule (editable),</p>
 <p align="center"><img src="s{n}_bw" width="320"/></p>
 <p style="font-size:12.5pt; line-height:150%;">so the KDE shows the shape of the
 population without letting one very precise analysis spike the curve (Vermeesch
-2012).</p>
+2012). With a <b>logarithmic age axis</b> the same calculation is made on ln(<i>t</i>):
+the bandwidth and the histogram bins become a percentage of the age, constant along the
+axis, and the area under the curve stays proportional to the number of analyses.</p>
 <p style="font-size:12.5pt; line-height:150%;"><b>Probability density plot (PDP).</b>
 Here each age is a Gaussian of its <b>own</b> uncertainty σ<sub>i</sub>:</p>
 <p align="center"><img src="s{n}_pdp" width="330"/></p>
 <p style="font-size:12.5pt; line-height:150%;">so precise analyses form sharp spikes
 and imprecise ones broad bumps. This can create artefacts, which is why the KDE is
 now preferred; ZirClock draws both.</p>
+<p style="font-size:12.5pt; line-height:150%;"><b>The vertical axis.</b> Both curves
+are probability densities: the area under each one is 1, so a tight population gives a
+tall peak however few grains it has. The height is not a number of analyses. Drawn over
+a histogram, the curves get the same area as the bars (or, if they would rise above the
+tallest bar, are scaled down to it) and their own density axis at the right.</p>
 <p align="center"><img src="s{n}_fig" width="380"/></p>
 <p align="center" style="color:#6a8aaa; font-size:10pt;"><b>Figure {n}.1.</b> The same
 21 dates as a KDE (solid) and a PDP (dashed), each scaled to its maximum; ticks mark
@@ -5826,7 +5902,8 @@ def _theory_references_html(accent, ink):
         "vermeesch2018": "Vermeesch, P. (2018) IsoplotR: a free and open toolbox "
             "for geochronology. Geoscience Frontiers 9, 1479–1493.",
     }
-    shared = ["blichert1997", "bouvier2008", "boynton1984", "crisp2023",
+    shared = ["blichert1997", "bouvier2008", "boynton1984", "chew2011",
+              "crisp2023", "stacey1975",
               "ferry2007", "galbraith1988", "galbraith1990",
               "galbraith1990b", "galbraith1993",
               "griffin2002", "halpin2011", "jaffey1971",
@@ -6058,6 +6135,16 @@ entry</b>). Type into the cells, <b>paste</b> a block straight from Excel, or
 rail). The importer finds the header row by itself (you can override it),
 lets you check the column mapping before committing, and <b>splits several
 samples stacked in one sheet</b> into one sample each.</p>
+<p style="{_GP}"><b>Which errors do you have?</b> Table&nbsp;1 expects ±2σ absolute.
+If yours are 1σ or percentages, say so in <b>Errors in Table&nbsp;1</b>, at the top of
+the U-Pb, Trace and Hf windows: you keep typing your numbers and ZirClock converts
+them in the calculations. When you paste with column titles or import a file, titles
+such as “1σ” or “2σ %” are read and converted for you; the import window lists what
+it converts and lets you choose the type by hand.</p>
+<p style="{_GP}"><b>And which ones do you want to see?</b> Next to it, <b>Errors in
+the results</b> chooses how uncertainties are written in Table&nbsp;2, Results, the
+diagrams and the exported file: ±2σ or ±1σ, absolute or as a percentage of the age.
+The calculations do not change, and 1σ values are marked “(1σ)”.</p>
 <p align="center"><img src="s{n}_p3" width="470"/></p>
 <p style="{_GP}">
 <b><span style="color:{accent};">1</span></b> the bar: add a row, remove the
@@ -6265,12 +6352,14 @@ the origin through it meets the arc at the grain's age. The plot gives the
 it, the MDA as a radius and, if you ask for them, the age <b>components</b> of a
 mixture model (see <i>Theory &amp; methods</i>).</p>
 <p align="center"><img src="s{n}_rad" width="400"/></p>
-<p style="{_GP}">Concordia has three diagrams in the <b>Diagram</b> column of its
-Settings: <b>Wetherill</b>, <b>Side-by-side Wetherill</b> and
-<b>Tera-Wasserburg</b>. The side-by-side puts one concordia per sample next to each
+<p style="{_GP}">Concordia has four diagrams in the <b>Diagram</b> column of its
+Settings: <b>Wetherill</b>, <b>Side-by-side Wetherill</b>,
+<b>Tera-Wasserburg</b> and <b>Stacked Tera-Wasserburg</b>. The side-by-side puts one concordia per sample next to each
 other: they only shift sideways, so the shared Y axis means <b>the same height is
 the same age</b> in all of them. Its colors and grains are its own (they do not
-change your single concordia), and coloring by set adds a legend of the sets. In
+change your single concordia), and coloring by set adds a legend of the sets. The
+stacked Tera-Wasserburg shows those same samples one above the other; there the age
+runs along the X axis, so <b>the same horizontal position is the same age</b>. In
 Wetherill and Tera-Wasserburg, <b>5 · Discordia line</b> fits a York regression
 through the included analyses and reports its intercept ages.</p>
 <p align="center"><img src="s{n}_sbs" width="470"/></p>
@@ -7329,6 +7418,55 @@ _register_zircon_markers()
 TEXTURE_MARKER_CHOICES += ZIRCON_MARKER_CHOICES
 
 
+def _make_ramp_swatch():
+    """El símbolo de leyenda de un set que se colorea con su propia rampa
+    (2026-12-31): un cuadrito con el degradado de su barra, del tono claro al
+    pleno. Un color liso mentiría: ningún grano del set lo tiene fijo.
+
+    Vive registrado en el mapa de símbolos de matplotlib porque la leyenda se
+    re-arma varias veces (estilo, recuadros propios, arrastre) a partir de
+    sus símbolos ya dibujados, y cada vez debe salir otra vez el degradado."""
+    from matplotlib.legend import Legend
+    from matplotlib.legend_handler import HandlerBase
+    from matplotlib.patches import Rectangle
+
+    class _RampSwatch(Rectangle):
+        def __init__(self, xy, w, h, colors, **kw):
+            kw.setdefault("edgecolor", "#2a2a2a")
+            kw.setdefault("linewidth", 0.5)
+            super().__init__(xy, w, h, facecolor="none", **kw)
+            self._ramp_colors = list(colors)
+
+        def draw(self, renderer):
+            if not self.get_visible():
+                return
+            # Franjas que llegan todas al borde derecho, cada una encima de la
+            # anterior: sin rendijas blancas entre tonos en el PDF.
+            x0, y0 = self.get_xy()
+            w, n = self.get_width(), len(self._ramp_colors)
+            for i, c in enumerate(self._ramp_colors):
+                b = Rectangle((x0 + w * i / n, y0), w * (n - i) / n,
+                              self.get_height(), facecolor=c,
+                              edgecolor="none", linewidth=0)
+                b.set_transform(Artist.get_transform(self))
+                b.set_figure(self.get_figure(root=False))
+                b.draw(renderer)
+            super().draw(renderer)
+
+    class _Handler(HandlerBase):
+        def create_artists(self, legend, orig, xd, yd, w, h, fs, trans):
+            sw = _RampSwatch((-xd, -yd), w, h, orig._ramp_colors,
+                             transform=trans)
+            return [sw]
+
+    from matplotlib.artist import Artist
+    Legend.update_default_handler_map({_RampSwatch: _Handler()})
+    return _RampSwatch
+
+
+_RampSwatch = _make_ramp_swatch()
+
+
 def _marker_icon(code, size=18, color="#1a2a3a", alpha=1.0, edge="#222222"):
     """QIcon con el símbolo de matplotlib `code` (los de zircón incluidos),
     dibujado con QPainter: para los menús de símbolos y el editor de
@@ -7866,6 +8004,14 @@ class GroupHeaderWidget(QWidget):
                              Qt.AlignmentFlag.AlignCenter, label)
             painter.setClipping(False)
 
+        # Pin ID: sobre las dos columnas inmovilizadas no va ningún grupo.
+        _fz = getattr(self.table, "_frozen_ids", None)
+        if _fz is not None and not _fz.isHidden():
+            _fw = int(vp_offset + _fz.frozen_width())
+            painter.fillRect(0, 0, _fw, self.height(), QColor("#FAFAFC"))
+            painter.setPen(QPen(QColor(THEME["border_strong"])))
+            painter.drawLine(_fw, 0, _fw, self.height())
+
         # Línea inferior
         pen = QPen(QColor(THEME["border"]))
         pen.setWidth(1)
@@ -8322,6 +8468,8 @@ def _t_col_width_keys(table):
     for c in range(table.columnCount()):
         it = table.horizontalHeaderItem(c)
         h = it.text() if it is not None else ""
+        # R9: el tipo de error declarado no cambia de quién es el ancho.
+        h = h.replace("±1", "±2").replace("\n%", "\nabs").replace(" %\n", "\n")
         seen[h] = seen.get(h, 0) + 1
         keys.append(f"{h}#{seen[h]}")
     return keys
@@ -8336,9 +8484,10 @@ class _PinCorner(QWidget):
     cabeceras están visibles, y con Pin apagado la vertical está oculta. Así
     que es un widget hijo de la TABLA (no del viewport → no se desplaza al
     scrollear de lado) que se recoloca solo:
-      · Pin apagado → sobre el encabezado de la columna 0 (casillas y nº de
-        fila), que está VACÍO: queda justo a la izquierda de "Analysis ID".
-      · Pin encendido → en la esquina real, encima de la columna de IDs.
+    sobre el encabezado de la columna 0 (casillas y nº de fila), que está
+    VACÍO, justo a la izquierda de "Analysis ID" — con Pin encendido o
+    apagado (desde 2026-12-30 el Pin inmoviliza las dos primeras columnas y
+    ya no crea una aparte; ver `_FrozenIdColumns`).
     Fondo opaco del mismo tono que las secciones del encabezado: si la tabla
     se desplaza de lado, tapa limpiamente el trozo de encabezado de debajo.
     """
@@ -8356,7 +8505,6 @@ class _PinCorner(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(button, 0, Qt.AlignmentFlag.AlignCenter)
         table.installEventFilter(self)
-        table.verticalHeader().geometriesChanged.connect(self.reposition)
         table.horizontalHeader().geometriesChanged.connect(self.reposition)
         self.reposition()
         self.raise_()
@@ -8370,73 +8518,260 @@ class _PinCorner(QWidget):
 
     def reposition(self):
         t = self._table
-        hh, vh = t.horizontalHeader(), t.verticalHeader()
         f = t.frameWidth()
-        h = hh.height()
-        if not vh.isHidden():
-            w = vh.width()
-        else:
-            w = t.columnWidth(0) if t.columnCount() else 42
+        h = t.horizontalHeader().height()
+        w = t.columnWidth(0) if t.columnCount() else 42
         self.setGeometry(f, f, max(w, 30), h)
         self.raise_()
 
 
-class _PinIdHeader(QHeaderView):
-    """Header vertical que resalta en amarillo (#fff4cc, el mismo del resaltado
-    de Analysis ID) la sección de la fila ACTIVA cuando el ID está pineado (§24).
+from PyQt6.QtGui import QMouseEvent                       # noqa: E402
+from PyQt6.QtWidgets import (QStyle, QStyleOptionViewItem,  # noqa: E402
+                             QToolTip)
 
-    Por qué una subclase y no `setBackground()` en el ítem del header: el QSS del
-    tema fija `QHeaderView::section { background-color: #FAFAFC }`, lo que ANULA
-    el background por-ítem (gotcha Qt verificado con probe headless — el amarillo
-    del ítem no se ve). La única vía es pintar la sección: para la fila activa
-    pintamos nosotros (bg opaco + bordes espejo del QSS + texto → paridad exacta
-    con el resaltado de la celda col 1 no-pineada); el resto pasa por super() y
-    conserva el tema intacto. La fila activa la empujan `_refresh_row_highlights`
-    (T1) y `_refresh_t2_row_highlights` (T2) en cada cambio de selección.
-    """
-    HL_COLOR = QColor("#fff4cc")
 
-    def __init__(self, orientation, parent=None):
-        super().__init__(orientation, parent)
-        self.active_row = -1
+class _FrozenIdColumns(QWidget):
+    """"Pin ID" como "inmovilizar paneles" de Excel (2026-12-30, pedido de
+    Guillermo): al desplazar la tabla de lado, las DOS primeras columnas
+    (número + casilla redonda, y Analysis ID) se quedan donde están. Antes se
+    creaba aparte una columna con las claves, y la casilla sí se iba.
 
-    def set_active_row(self, row):
-        """Actualiza la fila resaltada; repinta SOLO las secciones que cambian."""
-        row = row if (row is not None and row >= 0) else -1
-        if row == self.active_row:
+    Es un widget hijo de la TABLA colocado sobre el borde izquierdo que
+    vuelve a pintar esas dos columnas, con el mismo delegado y las mismas
+    casillas de la tabla: no copia datos, así que no hay nada que sincronizar.
+    Solo existe con la tabla desplazada; en su sitio se ven las columnas
+    reales. Los clics se le pasan a la tabla (la casilla marca y arrastra
+    igual; la clave se selecciona y se edita igual)."""
+
+    def __init__(self, table):
+        super().__init__(table)
+        self._table = table
+        self.on = False
+        self._drag = False
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.hide()
+        self.setMouseTracking(True)
+        table.installEventFilter(self)
+        table.viewport().installEventFilter(self)
+        table.horizontalScrollBar().valueChanged.connect(
+            lambda *_: self.sync())
+        table.horizontalHeader().sectionResized.connect(
+            lambda *_: self.sync())
+        table.itemSelectionChanged.connect(self.update)
+        table.currentCellChanged.connect(self._reveal)
+
+    def frozen_width(self):
+        t = self._table
+        return (t.columnWidth(0) + t.columnWidth(1)
+                if t.columnCount() > 1 else 0)
+
+    def set_on(self, on):
+        self.on = bool(on)
+        self.sync()
+
+    def sync(self):
+        """Muestra/coloca la franja según el desplazamiento."""
+        t = self._table
+        want = self.on and t.horizontalScrollBar().value() > 0
+        if want:
+            f = t.frameWidth()
+            # +1: la línea que separa lo fijo de lo que se desplaza
+            self.setGeometry(f, f, self.frozen_width() + 1,
+                             t.horizontalHeader().height()
+                             + t.viewport().height())
+            self.raise_()
+            for pc in t.findChildren(_PinCorner):
+                pc.raise_()
+        if want == self.isHidden():
+            self.setVisible(want)
+        if want:
+            self.update()
+
+    def eventFilter(self, obj, ev):
+        et = ev.type()
+        if et == QEvent.Type.Paint:
+            if self.on and not self.isHidden() and obj is not self._table:
+                self.update()
+        elif et == QEvent.Type.Resize and self.on:
+            QTimer.singleShot(0, self._sync_safe)
+        return False
+
+    def _sync_safe(self):
+        try:
+            self.sync()
+        except RuntimeError:            # ventana cerrándose
+            pass
+
+    def _reveal(self, _row, col, *_):
+        """Con las flechas del teclado, que la celda actual no quede
+        escondida debajo de la franja."""
+        if self.isHidden() or col < 2:
             return
-        prev = self.active_row
-        self.active_row = row
-        for r in (prev, row):
-            if r >= 0:
-                self.updateSection(r)
+        x = self._table.columnViewportPosition(col)
+        if x < self.frozen_width():
+            sb = self._table.horizontalScrollBar()
+            sb.setValue(sb.value() - (self.frozen_width() - x))
 
-    def paintSection(self, painter, rect, idx):
-        if idx != self.active_row:
-            super().paintSection(painter, rect, idx)
+    # ── pintado ────────────────────────────────────────────────────────────
+    def paintEvent(self, _ev):
+        t = self._table
+        hh = t.horizontalHeader().height()
+        w0, w = t.columnWidth(0), self.frozen_width()
+        vh = t.viewport().height()
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(THEME["surface"]))
+        first, last = t.rowAt(0), t.rowAt(vh - 1)
+        first = 0 if first < 0 else first
+        last = t.rowCount() - 1 if last < 0 else last
+        grid = QColor("#EFEFF2")
+        p.setClipRect(0, hh, w, vh)
+        dlg = t.itemDelegate()
+        for row in range(first, last + 1):
+            if t.isRowHidden(row):
+                continue
+            y, h = hh + t.rowViewportPosition(row), t.rowHeight(row)
+            cell = t.cellWidget(row, 0)
+            it0 = t.item(row, 0)
+            if (it0 is not None and it0.data(Qt.ItemDataRole.UserRole)
+                    == "sample_header"):
+                # La banda de la muestra: su nombre se queda a la vista.
+                if cell is not None:
+                    p.drawPixmap(0, hh + cell.y(),
+                                 cell.grab(QRect(0, 0, w, h)))
+                continue
+            opt = QStyleOptionViewItem()
+            t.initViewItemOption(opt)
+            opt.rect = QRect(w0, y, w - w0 - 1, h - 1)
+            idx = t.model().index(row, 1)
+            if t.selectionModel().isSelected(idx):
+                opt.state |= QStyle.StateFlag.State_Selected
+            p.save()
+            dlg.paint(p, opt, idx)
+            p.restore()
+            if cell is not None:
+                # (grab y no render(p, …): dentro de otro pintado, render
+                # coloca el widget en coordenadas de la ventana.)
+                p.drawPixmap(0, hh + cell.y(), cell.grab())
+            p.setPen(grid)
+            p.drawLine(0, y + h - 1, w, y + h - 1)
+            p.drawLine(w0 - 1, y, w0 - 1, y + h - 1)
+        p.setClipping(False)
+        # Encabezado de las dos columnas (el pin tapa el de la primera).
+        p.fillRect(0, 0, w, hh, QColor("#FAFAFC"))
+        p.setPen(QColor(THEME["border"]))
+        p.drawLine(0, hh - 1, w, hh - 1)
+        hi = t.horizontalHeaderItem(1)
+        f = QFont(t.horizontalHeader().font())
+        f.setPixelSize(max(6, round(
+            10 * float(getattr(t, "_zoom_factor", 1.0) or 1.0))))
+        f.setWeight(QFont.Weight.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor(THEME["text2"]))
+        p.drawText(QRect(w0, 0, w - w0, hh), Qt.AlignmentFlag.AlignCenter,
+                   hi.text() if hi is not None else "")
+        p.setPen(QColor(THEME["border_strong"]))
+        p.drawLine(w, 0, w, self.height())
+        p.end()
+
+    # ── ratón: todo se le pasa a la tabla ──────────────────────────────────
+    def _vp_pos(self, ev):
+        """Punto del viewport que corresponde a la columna REAL (que está
+        fuera de la vista, a la izquierda)."""
+        t = self._table
+        q = ev.position().toPoint()
+        return QPoint(q.x() + t.columnViewportPosition(0),
+                      q.y() - t.horizontalHeader().height())
+
+    def _forward(self, ev, handler):
+        pos = QPointF(self._vp_pos(ev))
+        handler(QMouseEvent(ev.type(), pos, ev.globalPosition(), ev.button(),
+                            ev.buttons(), ev.modifiers()))
+        self.update()
+
+    def mousePressEvent(self, ev):
+        t, pos = self._table, self._vp_pos(ev)
+        if pos.y() < 0:                                    # encabezado
+            if ev.button() == Qt.MouseButton.LeftButton and (
+                    ev.position().x() >= t.columnWidth(0)):
+                t.selectColumn(1)
             return
-        painter.save()
-        painter.fillRect(rect, self.HL_COLOR)
-        # Bordes espejo de QHeaderView::section (bottom + right) del tema.
-        painter.setPen(QColor(THEME['border']))
-        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
-        painter.setPen(QColor("#F0F0F3"))
-        painter.drawLine(rect.topRight(), rect.bottomRight())
-        # Texto del ID: mismo font/color/alineación que el header pineado.
-        model = self.model()
-        txt = None
-        if model is not None:
-            txt = model.headerData(idx, self.orientation(),
-                                   Qt.ItemDataRole.DisplayRole)
-        painter.setPen(QColor(THEME['text2']))
-        _f = QFont(self.font())
-        _f.setWeight(QFont.Weight.DemiBold)   # = font-weight:600 del QSS de sección
-        painter.setFont(_f)
-        painter.drawText(
-            rect.adjusted(6, 0, -6, 0),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            str(txt) if txt is not None else "")
-        painter.restore()
+        row = t.rowAt(pos.y())
+        cell = t.cellWidget(row, 0) if row >= 0 else None
+        if (ev.button() == Qt.MouseButton.LeftButton and cell is not None
+                and ev.position().x() < t.columnWidth(0)
+                and _drag_press(t, t.window(), cell, ev)):
+            self._drag = True
+            self.update()
+            return
+        if ev.button() == Qt.MouseButton.LeftButton:
+            t.setFocus()
+            self._forward(ev, t.mousePressEvent)
+
+    def mouseMoveEvent(self, ev):
+        t = self._table
+        if self._drag:
+            pos = self._vp_pos(ev)
+            _drag_move_to_row(t, t.window(), t.rowAt(pos.y()))
+            t._sel_scroll_update(QPoint(max(1, ev.position().toPoint().x()),
+                                        pos.y()))
+            self.update()
+        elif ev.buttons() & Qt.MouseButton.LeftButton:
+            # Seleccionar arrastrando desde la clave hacia las columnas que
+            # se ven: pasada la franja, cuenta la posición de la pantalla.
+            if ev.position().x() < self.width():
+                self._forward(ev, t.mouseMoveEvent)
+            else:
+                q = ev.position().toPoint()
+                t.mouseMoveEvent(QMouseEvent(
+                    ev.type(), QPointF(q.x(), self._vp_pos(ev).y()),
+                    ev.globalPosition(), ev.button(), ev.buttons(),
+                    ev.modifiers()))
+
+    def mouseReleaseEvent(self, ev):
+        t = self._table
+        if self._drag:
+            self._drag = False
+            _drag_release(t, t.window())
+            t._sel_scroll_stop()
+            self.update()
+            return
+        self._forward(ev, t.mouseReleaseEvent)
+
+    def mouseDoubleClickEvent(self, ev):
+        if ev.position().x() < self._table.columnWidth(0):
+            self.mousePressEvent(ev)      # dos clics seguidos en una casilla
+            return
+        t = self._table
+        row = t.rowAt(self._vp_pos(ev).y())
+        it = t.item(row, 1) if row >= 0 else None
+        if (self._vp_pos(ev).y() >= 0 and it is not None
+                and t.editTriggers()
+                != QAbstractItemView.EditTrigger.NoEditTriggers):
+            # Editar la clave: la tabla vuelve a su sitio para mostrar el
+            # editor sobre la columna real.
+            t.horizontalScrollBar().setValue(0)
+            t.setCurrentItem(it)
+            t.editItem(it)
+
+    def contextMenuEvent(self, ev):
+        t = self._table
+        if t.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu:
+            t.customContextMenuRequested.emit(QPoint(
+                0, ev.pos().y() - t.horizontalHeader().height()))
+            ev.accept()
+
+    def event(self, ev):
+        if ev.type() == QEvent.Type.ToolTip:
+            t = self._table
+            row = t.rowAt(ev.pos().y() - t.horizontalHeader().height())
+            it = t.item(row, 1) if row >= 0 else None
+            tip = (it.toolTip() or it.text()) if it is not None else ""
+            if tip and ev.pos().x() >= t.columnWidth(0):
+                QToolTip.showText(ev.globalPos(), tip, self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(ev)
 
 
 class _T1HHeader(QHeaderView):
@@ -8786,7 +9121,7 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
         import re
         if "error" in n or "uncert" in n or "sigma" in n:
             return True
-        return bool(re.match(r"^[12]s(e|d)?", n))
+        return bool(re.match(r"^[12]r?s(e|d)?", n))
 
     def _canonical_header(self, n):
         """Clave canónica: quita unidades/cualificadores ('ppm', 'meas[ured]')
@@ -8796,6 +9131,27 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
         out = n.replace("ppm", "").replace("_", "")
         out = out.replace("measured", "").replace("meas", "")
         return _RATIO_HEADER_ALIASES.get(out, out)
+
+    def _age_header_ratio(self, h):
+        """Encabezado de EDAD U-Pb → (razón canónica, ¿es su ±2σ?); None si no
+        lo es. Edad = dice "age"/"date" o trae Ma por unidad. Vale
+        cualquier tipo de error: al pegar se convierte (R9)."""
+        import re
+        low = str(h or "").lower()
+        n = self._norm_header(h).replace("*", "")
+        by_word = re.search(r"ages?|dates?", n)
+        if not by_word and not re.search(r"\(\s*ma\s*\)|\bma\b", low):
+            return None
+        n = re.sub(r"ages?|dates?", "", n)
+        n = re.sub(r"ma$", "", n)
+        err = re.search(r"(?:\+/-)?[12](?:se|sd|sigma|s)(?:abs)?$", n)
+        if err:                     # R9: 1σ y % también (se convierten)
+            n = n[:err.start()]
+        elif "%" in low:
+            return None
+        n = re.sub(r"ma$", "", n)
+        ratio = _RATIO_HEADER_ALIASES.get(n)
+        return (ratio, bool(err)) if ratio and ratio != "rho" else None
 
     def _match_clipboard_headers(self, clip_headers, table_cols):
         """Mapea columnas del portapapeles a columnas de la tabla por nombre.
@@ -8820,9 +9176,38 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
         _id_alias_ok = not any(
             self._canonical_header(self._norm_header(h)) == "analysisid"
             for h in clip_headers)
+        # R5 (2027-01-01): "206Pb/238U age", "Age 207Pb/235U (Ma)"… En Tabla 1
+        # la razón y su edad llevan el MISMO rótulo; aquí se sabe cuál es cuál
+        # por su posición fija.
+        for t in tnorm:
+            i = t["idx"]
+            t["age"] = (9 <= i <= 13 and i < len(UPB_COLUMNS)
+                        and not t["err"]
+                        and self._canonical_header(self._norm_header(
+                            UPB_COLUMNS[i][0])) == t["can"])
+        ages = [self._age_header_ratio(h) for h in clip_headers]
+        any_age = any(a and not a[1] for a in ages) \
+            and any(t["age"] for t in tnorm)
         last = None   # posición (índice en tnorm) del último padre matcheado
         for j, h in enumerate(clip_headers):
             n = self._norm_header(h)
+            if any_age and ages[j]:
+                ratio, is_err = ages[j]
+                for pos, t in enumerate(tnorm):
+                    if not (t["age"] and t["can"] == ratio):
+                        continue
+                    if is_err:           # "206Pb/238U age 2σ": nombrado
+                        if pos + 1 < len(tnorm) and tnorm[pos + 1]["err"] \
+                                and not tnorm[pos + 1]["used"]:
+                            mapping[j] = tnorm[pos + 1]["idx"]
+                            tnorm[pos + 1]["used"] = True
+                            last = pos + 1
+                    elif not t["used"]:
+                        mapping[j] = t["idx"]
+                        t["used"] = True
+                        last = pos
+                    break
+                continue
             if self._header_is_error(n):
                 if last is not None and last + 1 < len(tnorm):
                     cand = tnorm[last + 1]
@@ -8835,7 +9220,8 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
             if _id_alias_ok and can in _ID_HEADER_ALIASES:
                 can = "analysisid"
             for pos, t in enumerate(tnorm):
-                if not t["used"] and not t["err"] and t["can"] == can:
+                if (not t["used"] and not t["err"] and t["can"] == can
+                        and not (any_age and t["age"])):
                     mapping[j] = t["idx"]
                     t["used"] = True
                     last = pos
@@ -8950,7 +9336,30 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
             return
         self._paste_text(text)
 
-    def _paste_text(self, text, start_row_override=None, header_map_override=None):
+    def _paste_error_plan(self, main_window, header_cells, header_map,
+                          error_types=None):
+        """R9: {col pegada: (col de error, col de su dato, tipo que trae, tipo
+        de Tabla 1)}, solo las que hay que convertir. `error_types`: el tipo
+        elegido a mano para todo el bloque; None = el que diga cada
+        encabezado."""
+        plan = {}
+        if not header_map or not hasattr(main_window, "_t1_error_columns"):
+            return plan
+        cols = main_window._t1_error_columns()
+        for j, tcol in header_map.items():
+            if tcol not in cols:
+                continue
+            par, grp = cols[tcol]
+            dst = main_window._t1_error_type(grp)
+            src = (_err_type_ok(error_types) if error_types else
+                   _header_error_type(header_cells[j] if j < len(header_cells)
+                                      else "", dst))
+            if src != dst:
+                plan[j] = (tcol, par, src, dst)
+        return plan
+
+    def _paste_text(self, text, start_row_override=None,
+                    header_map_override=None, error_types=None):
         """Cuerpo del pegado, compartido con el import de Excel (§33): recibe
         el TSV como texto (no toca el portapapeles). Con start_row_override el
         anclaje es esa fila (y columna 1) en vez de la celda activa.
@@ -8972,8 +9381,8 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
             (c, (self.horizontalHeaderItem(c).text()
                  if self.horizontalHeaderItem(c) else ""))
             for c in range(1, self.columnCount())
-            if not self.isColumnHidden(c)
-        ]
+        ]     # 2027-01-01: también las plegadas o escondidas (un Ti pegado
+        #       en un proyecto que solo tenía U-Pb se descartaba)
         header_map = None
         header_cells = None
         if rows:
@@ -9013,6 +9422,7 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
         if hasattr(main_window, '_ensure_rows_for_paste'):
             main_window._ensure_rows_for_paste(start_row, n_rows_to_paste)
 
+        comma_means = _comma_meaning(rows)
         # Escritura de UNA celda (combo o item de texto), con limpieza coma→punto.
         # Compartida por el modo por-encabezados y el posicional.
         def _write_cell(prow, tcol, cell_text):
@@ -9026,15 +9436,17 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
                 if item is None:
                     item = QTableWidgetItem()
                     self.setItem(prow, tcol, item)
-                cleaned = cell_text.strip()
-                if cleaned.count(",") == 1 and "." not in cleaned:
-                    candidate = cleaned.replace(",", ".")
-                    try:
-                        float(candidate)
-                        cleaned = candidate
-                    except ValueError:
-                        pass
-                item.setText(cleaned)
+                item.setText(_clean(cell_text, tcol))
+
+        def _clean(cell_text, tcol):
+            return _clean_pasted_number(cell_text, comma_means,
+                                        ratio=2 <= tcol <= 8)
+
+        # R9: errores de otro tipo que el de Tabla 1 → se convierten al pegar.
+        err_plan = (self._paste_error_plan(main_window, header_cells,
+                                           header_map, error_types)
+                    if header_map is not None else {})
+        n_err_lost = 0
 
         # ── Batching: bloquear señales antes del loop masivo ─────────────────
         # blockSignals(True) en el QTableWidget impide que itemChanged se
@@ -9068,10 +9480,25 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
                 if header_map is not None:
                     # Por encabezados: cada columna pegada va a su columna de
                     # tabla mapeada por nombre; las no reconocidas se omiten.
+                    _late = []
                     for j, cell_text in enumerate(cells):
                         tcol = header_map.get(j)
-                        if tcol is not None:
+                        if tcol is None:
+                            continue
+                        if j in err_plan and cell_text.strip():
+                            _late.append((j, cell_text))
+                        else:
                             _write_cell(paste_row, tcol, cell_text)
+                    # Los que se convierten, al final: un % necesita su dato.
+                    for j, cell_text in _late:
+                        tcol, par, src, dst = err_plan[j]
+                        _it = self.item(paste_row, par)
+                        new = _convert_error(
+                            _clean(cell_text, tcol),
+                            _it.text() if _it is not None else "", src, dst)
+                        if new is None:
+                            n_err_lost += 1
+                        _write_cell(paste_row, tcol, new or "")
                 else:
                     # Posicional: columnas VISIBLES consecutivas, saltando las
                     # ocultas (en modo "solo ratios" las edades 9-15 están
@@ -9127,6 +9554,17 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
         if hasattr(main_window, "_mark_dirty"):
             main_window._mark_dirty()      # 7a: pegar ⇒ cambios sin guardar
 
+        # Datos en columnas plegadas o escondidas: su grupo se abre; lo que
+        # siga escondido (±2σ de las trazas, un grupo plegado a mano) se dice.
+        n_hidden = 0
+        if (header_map and any(self.isColumnHidden(c)
+                               for c in header_map.values())
+                and hasattr(main_window, "_apply_t1_column_visibility")):
+            main_window._capture_table_into_samples()
+            main_window._apply_t1_column_visibility()
+            n_hidden = sum(self.isColumnHidden(c)
+                           for c in set(header_map.values()))
+
         # Aviso (solo modo por encabezados): cuántas columnas matchearon y
         # cuáles quedaron sin mapear, para que el usuario lo note al instante.
         if header_map is not None and hasattr(main_window, "statusBar"):
@@ -9138,6 +9576,17 @@ class DataTable(_AutoScrollDragMixin, QTableWidget):
             if unmatched:
                 _show = ", ".join(unmatched[:4]) + ("…" if len(unmatched) > 4 else "")
                 msg += f" Unmatched (skipped): {_show}"
+            if n_hidden:
+                msg += (f" {n_hidden} of them are hidden columns (a folded "
+                        "group, or the ±2se of the traces: ⚙ of Table 1).")
+            if err_plan:
+                _names = dict(_ERR_TYPES)
+                _dst = sorted({_names[p[3]] for p in err_plan.values()})
+                msg += (f" {len(err_plan)} error column(s) converted to "
+                        f"{' / '.join(_dst)}.")
+                if n_err_lost:
+                    msg += (f" {n_err_lost} error(s) in % left empty: their "
+                            "value is missing or 0.")
             main_window.statusBar().showMessage(msg, 8000)
 
 
@@ -11335,10 +11784,207 @@ ZIRCLOCK_EXTENSIONS = (".zirclock", ".chronikon", ".zirchron")
 # así que un color_by previo NO fue elección del usuario). El FANTASMA ya no se
 # re-introduce: `_build_style_section` dejó de escribir las familias ocultas.
 ZIRCLOCK_FORMAT_VERSION = 6
+# v7 = v6 con los errores de Tabla 1 en otro tipo que ±2σ absoluto (R9). Solo
+# esos archivos lo llevan: una ZirClock anterior los leería como ±2σ sin
+# avisar; con el número mayor pregunta antes de abrirlos.
+ZIRCLOCK_FORMAT_VERSION_MAX = 7
+
+
+def _file_format_version(*projects):
+    """Versión de formato con que se guardan estos proyectos."""
+    for p in projects:
+        cfg = (p or {}).get("panel4_config") or {}
+        if any(_err_type_ok(cfg.get(k)) != _ERR_DEFAULT
+               for k in _ERR_CFG_KEYS.values()):
+            return ZIRCLOCK_FORMAT_VERSION_MAX
+    return ZIRCLOCK_FORMAT_VERSION
+
 
 # §Ola8: versión visible del SOFTWARE (distinta del format_version del archivo).
 # Se muestra en About ▸ Version & credits (y será útil para el empaquetado, Ola 10).
-ZIRCLOCK_VERSION = "3.2"
+ZIRCLOCK_VERSION = "3.3"
+
+
+def _typed_float(text):
+    """Número tecleado en un campo de un diálogo: acepta la coma decimal
+    ("0,7", teclado en español) y rechaza "nan"/"inf", que `float()` da por
+    buenos. Lanza ValueError si no es un número, igual que `float()`."""
+    import re
+    t = str(text).strip()
+    if re.fullmatch(r"[+-]?[1-9]\d{0,2}(,\d{3})+", t):
+        raise ValueError(f"ambiguous: {t!r} (thousands or decimals?)")
+    v = float(t.replace(",", "."))
+    if not math.isfinite(v):
+        raise ValueError(f"not a finite number: {text!r}")
+    return v
+
+
+# ── R9 (2027-01-01, idea de Guillermo, como en IsoplotR): de qué TIPO son los
+# errores que el usuario captura. Tabla 1 guarda lo que él escribió; el cálculo
+# los lee siempre convertidos a ±2σ absoluto (`_errors_to_2s_abs`).
+_ERR_TYPES = (("2s_abs", "±2σ, absolute"), ("1s_abs", "±1σ, absolute"),
+              ("2s_pct", "±2σ, %"), ("1s_pct", "±1σ, %"))
+_ERR_DEFAULT = "2s_abs"
+_ERR_CFG_KEYS = {"upb": "err_type_upb", "trace": "err_type_trace",
+                 "hf": "err_type_hf"}
+
+
+def _err_type_ok(t):
+    return t if t in dict(_ERR_TYPES) else _ERR_DEFAULT
+
+
+def _header_error_type(header, default=_ERR_DEFAULT):
+    """Tipo de error que DICE un encabezado ("1σ", "2SE (%)", "±2σ abs"). Lo
+    que no diga —cuántas σ, o si es %— se toma de `default`."""
+    import re
+    import unicodedata
+    h = unicodedata.normalize("NFKD", str(header or "")).lower()
+    h = h.replace("ς", "σ")
+    k, unit = _err_type_ok(default).split("_")
+    if re.search(r"9\d(?:\.\d+)?\s*%", h):       # "95% conf.": ≈ 2σ
+        k, h = "2s", re.sub(r"9\d(?:\.\d+)?\s*%", "", h)
+    m = re.search(r"(?<![\d.])([12])\s*[-_ ]?(?:σ|sigma|r?s(?:\.?[ed]\.?|td)?"
+                  r"(?![a-z]))", h)
+    if m:
+        k = m.group(1) + "s"
+    if "%" in h or "percent" in h or re.search(r"(?<![a-z])rs[de](?![a-z])", h):
+        unit = "pct"
+    elif re.search(r"\babs", h) or re.search(r"\((?:ma|ppm)\)", h):
+        unit = "abs"
+    return f"{k}_{unit}"
+
+
+def _convert_error(text, parent, src, dst=_ERR_DEFAULT):
+    """Un error escrito como `src` → el mismo error como `dst` (textos). El %
+    es del valor absoluto de su dato (`parent`). Devuelve el texto tal cual si
+    no es un número, y None si falta el dato con que convertir un %."""
+    src, dst = _err_type_ok(src), _err_type_ok(dst)
+    if src == dst:
+        return text
+    try:
+        v = float(str(text).strip())
+    except ValueError:
+        return text
+    if not math.isfinite(v):
+        return text
+    v *= int(dst[0]) / int(src[0])
+    if src[3:] == dst[3:]:
+        return f"{v:.10g}"
+    try:
+        ref = abs(float(str(parent).strip()))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(ref) or ref == 0:
+        return None
+    return f"{(v * ref / 100.0 if src[3:] == 'pct' else v / ref * 100.0):.6g}"
+
+
+def _comma_meaning(rows):
+    """Qué significa la coma en un bloque pegado (líneas con tabuladores):
+    "decimal" (0,168), "thousands" (10,234 junto a 0.168) o None si el bloque
+    no lo aclara.
+
+    2026-12-30: antes toda coma única era decimal, y un "10,234" ppm copiado
+    de un Excel en inglés entraba como 10.234 —mil veces menos— sin aviso."""
+    import re
+    dec = dot = False
+    for line in rows:
+        for t in line.split("\t"):
+            t = t.strip()
+            if "," not in t and "." not in t:
+                continue
+            if re.fullmatch(r"[+-]?\d*\.\d+([eE][+-]?\d+)?", t) or re.fullmatch(
+                    r"[+-]?\d{1,3}(,\d{3})+\.\d+", t):
+                dot = True
+            elif (re.fullmatch(r"[+-]?\d*,\d+([eE][+-]?\d+)?", t)
+                    and not re.fullmatch(r"[+-]?[1-9]\d{0,2},\d{3}", t)):
+                dec = True
+    if dec == dot:                # ninguna pista, o pistas contrarias
+        return None
+    return "decimal" if dec else "thousands"
+
+
+def _clean_pasted_number(text, comma_means, ratio=False):
+    """Texto de una celda pegada → como se escribe en Tabla 1. `ratio`: es una
+    razón isotópica, donde la coma sólo puede ser decimal. Si no se puede
+    saber ("1,234" suelto), se deja tal cual: la celda sale en rojo."""
+    import re
+    t = text.strip()
+    if "," not in t:
+        return t
+    miles = re.fullmatch(r"[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?", t)
+    if miles and not ratio and comma_means == "thousands":
+        return t.replace(",", "")
+    if t.count(",") != 1 or "." in t:
+        return t
+    if miles and not ratio and comma_means != "decimal":
+        return t
+    cand = t.replace(",", ".")
+    try:
+        float(cand)
+    except ValueError:
+        return t
+    return cand
+
+
+# Topes de lo que se teclea en Style. Un marcador de 1e9 pt (un cero de más, o
+# un valor pegado por error) dejaba a matplotlib rellenando la pantalla y la
+# app congelada; un tamaño negativo volteaba el símbolo.
+_STYLE_LIMITS = {
+    "marker_size": (0.5, 60.0), "marker_alpha": (0.0, 1.0),
+    "frame_width": (0.0, 10.0), "legend_frame_lw": (0.0, 10.0),
+    "title_size": (3, 72), "xlabel_size": (3, 72), "ylabel_size": (3, 72),
+    "legend_size": (3, 72), "tick_size": (3, 72),
+    "legend_markerscale": (0.1, 10.0),
+}
+
+
+def _style_clamp(key, v):
+    """`v` dentro de los topes de esa clave de estilo (None pasa igual)."""
+    lim = _STYLE_LIMITS.get(key)
+    if v is None or lim is None:
+        return v
+    return min(max(v, lim[0]), lim[1])
+
+
+def _safe_file_name(name):
+    """Nombre de proyecto → nombre de archivo ("JH-1/JH-2" no es una carpeta)."""
+    import re
+    return re.sub(r'[\\/:*?"<>|]', "-", str(name or "")).strip() or "ZirClock"
+
+
+def _write_project_json(path, env):
+    """Escribe un .zirclock SIN poner en riesgo el que ya existe.
+
+    Antes se abría el archivo con "w" (que lo VACÍA) y luego se escribía: un
+    fallo a la mitad —disco lleno, un dato no serializable, un corte— dejaba
+    el proyecto truncado y perdido. Ahora: (1) se convierte todo a texto, así
+    que un dato malo falla antes de tocar el disco; (2) se escribe en un
+    archivo temporal junto al destino; (3) el temporal sustituye al original
+    de un solo golpe."""
+    import json
+    import shutil
+    text = json.dumps(env, default=_zirclock_json_default, indent=2,
+                      ensure_ascii=False)
+    target = os.path.realpath(path)          # no romper un enlace simbólico
+    tmp = f"{target}.saving-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(target):
+            shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except OSError:
+        # Carpeta que no admite archivos nuevos o destino retenido un instante
+        # por Drive/Dropbox: queda el camino directo (si tampoco, avisa Save).
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(text)
 
 
 def _zirclock_json_default(o):
@@ -11404,7 +12050,8 @@ _P5_PROFILE_PREFIX = {
 # o el diagrama, la lista del modo combinado y todo el side-by-side (que es
 # siempre combinado y tiene su propio contenido, §118).
 _P5_PROFILE_SKIP = frozenset({
-    "concordia_space", "concordia_sbs_on", "kde_diagram",
+    "concordia_space", "concordia_sbs_on", "concordia_tw_stack",
+    "kde_diagram",
     "kde_radial_sample", "hf_plot_type", "biv_x", "biv_y", "biv_stack_on",
     "biv_stack_ys", "tect_diagram", "tibox_primary",
 })
@@ -11773,7 +12420,8 @@ _P5_VARIANT_COMBOS = {
 # arriba: en Concordia, elegir "Side-by-side Wetherill" enciende
 # `concordia_sbs_on` (2026-09-27). El ensayo de un diagrama no graficado
 # (`_p5s_preview`) tiene que devolverlas también.
-_P5_VARIANT_EXTRA_KEYS = {"concordia": ("concordia_sbs_on",),
+_P5_VARIANT_EXTRA_KEYS = {"concordia": ("concordia_sbs_on",
+                                        "concordia_tw_stack"),
                           "kde": ("kde_mode",)}     # paso 8
 # Los que llevan la columna lateral de diagramas (Bivariate conserva sus
 # combos X/Y dentro de Content: dos ejes no son una lista de pestañas).
@@ -11837,7 +12485,10 @@ def _p5_view_key_for(p5cfg, style_key, variant_override=None):
     if (variant_override is None and style_key == "concordia_style"
             and cfg.get("concordia_sbs_on")):
         # Paso 10: cada versión con nombre tiene su propia vista.
-        return f"sbs{_version_view_suffix(cfg, 'sbs')}@__all__"
+        # (2026-12-31: el Tera-Wasserburg apilado comparte ese contenido,
+        # pero es otro gráfico: su encuadre y sus textos van aparte.)
+        _v = "twrows" if cfg.get("concordia_tw_stack") else "sbs"
+        return f"{_v}{_version_view_suffix(cfg, 'sbs')}@__all__"
     if variant_override is not None:
         var = variant_override
     elif style_key == "concordia_style":
@@ -11953,6 +12604,23 @@ def _p5_each_content(p5cfg):
             c = (it.get("content") or {}).get("content")
             if isinstance(c, dict):
                 yield c
+
+
+def _migrate_legend_auto(node):
+    """2027-01-01: "Inside the plot" era el valor de fábrica y se guardaba con
+    cualquier OK; ahora lo es "Automatic". Los estilos de antes (sin
+    `legend_place_v`) pasan a él; una leyenda arrastrada sigue donde estaba
+    (su posición vive en la vista). Recorre también los perfiles por muestra y
+    las versiones con nombre."""
+    if isinstance(node, list):
+        for v in node:
+            _migrate_legend_auto(v)
+    elif isinstance(node, dict):
+        if (node.get("legend_placement") == "inside"
+                and not node.get("legend_place_v")):
+            node["legend_placement"] = "auto"
+        for v in node.values():
+            _migrate_legend_auto(v)
 
 
 def _migrate_unassigned_to_hidden_sets(p5cfg):
@@ -12081,12 +12749,19 @@ _SBS_OWN_KEYS = {
     "concordia_ramp": "concordia_sbs_ramp",
     "concordia_ellipse_alpha": "concordia_sbs_ellipse_alpha",
     "concordia_ellipse_lw": "concordia_sbs_ellipse_lw",
+    # N12 (2026-12-31): nivel de confianza, símbolo y tamaño del centro.
+    "concordia_ellipse_conf": "concordia_sbs_ellipse_conf",
+    "concordia_ellipse_symbol": "concordia_sbs_ellipse_symbol",
+    "concordia_center_size": "concordia_sbs_center_size",
+    "concordia_conf_note": "concordia_sbs_conf_note",
     "concordia_show_excluded": "concordia_sbs_show_excluded",
+    "concordia_excluded_style": "concordia_sbs_excluded_style",  # 2026-12-30
     "concordia_unassigned_fill": "concordia_sbs_unassigned_fill",
     "concordia_unassigned_edge": "concordia_sbs_unassigned_edge",
     "concordia_single_color": "concordia_sbs_single_color",
     "concordia_set_ramp": "concordia_sbs_set_ramp",     # 2026-09-29
     "concordia_sample_ramp": "concordia_sbs_sample_ramp",   # 2026-10-08
+    "concordia_set_legend": "concordia_sbs_set_legend",     # 2027-01-01
     # 2026-10-26: qué sets dibuja (Settings ▸ 1 · Samples ▸ Sets).
     "concordia_hidden_sets": "concordia_sbs_hidden_sets",
 }
@@ -12161,13 +12836,14 @@ def _migrate_sbs_own_content(p5cfg):
 _KDE_DIAGRAMS = ("kde", "stacked", "matrix", "radial")   # orden de la columna
 _KDE_STACK_OWN_KEYS = {k: "kde_stk_" + k[len("kde_"):] for k in (
     "kde_age_source", "kde_bandwidth", "kde_bw_auto", "kde_bin_width",
+    "kde_log_x", "kde_bandwidth_pct", "kde_bin_width_pct",   # 2026-12-30
     "kde_show_peaks", "kde_peak_mark", "kde_peak_label", "kde_peak_min_n",
     "kde_peak_sigma", "kde_peak_prominence", "kde_align_peaks",
     "kde_band_color", "kde_band_alpha", "kde_label_side", "kde_show_labels",
     "kde_show_mda", "kde_mda_mark", "kde_show_excluded", "kde_show_rug",
     "kde_dots_color_by", "kde_dots_ramp", "kde_dots_set_ramp",
     "kde_dots_sample_ramp", "kde_dots_single_color", "kde_dots_size",
-    "kde_dots_alpha", "kde_hidden_samples",
+    "kde_dots_set_legend", "kde_dots_alpha", "kde_hidden_samples",
     "kde_hidden_sets")}                  # 2026-10-26: su lista de sets
 # Lo que un cuerpo de Stacked o de matriz NO escribe de vuelta: eligen el
 # diagrama, el modo y la muestra del KDE (que ahí ni se ven).
@@ -12394,6 +13070,15 @@ def _version_view_key(kind, vid):
     """La clave de vista de una versión (la de "v1" es la de siempre)."""
     var = "sbs" if kind == "sbs" else "stacked"
     return f"{var}{'' if vid == 'v1' else '~' + vid}@__all__"
+
+
+def _version_view_keys(kind, vid):
+    """Todas las claves de vista de una versión: el Tera-Wasserburg apilado
+    (2026-12-31) usa el contenido de las del side-by-side y tiene su vista."""
+    out = [_version_view_key(kind, vid)]
+    if kind == "sbs":
+        out.append(out[0].replace("sbs", "twrows", 1))
+    return out
 
 
 def _stack_effective_gaps(order_all, shown, anchors):
@@ -13078,6 +13763,7 @@ def _restore_project(d, file_version=None):
         _ensure_kde_stack_own(proj["panel5_config"])     # paso 8
         _purge_legacy_text_edits(proj["panel5_config"])
         _migrate_unassigned_to_hidden_sets(proj["panel5_config"])
+        _migrate_legend_auto(proj["panel5_config"])
         _migrate_tibox_sample_views(
             proj["panel5_config"],
             [s.get("name") for s in (d.get("samples") or [])])
@@ -13591,8 +14277,7 @@ class MainWindow(QMainWindow):
             self.data_table.blockSignals(False)
 
         # 4. Restaurar scroll
-        self.data_table.verticalScrollBar().setValue(scroll_v)
-        self.data_table.horizontalScrollBar().setValue(scroll_h)
+        self._restore_table_scroll(self.data_table, scroll_v, scroll_h)
 
         # 5. Pintar colores iniciales — UN solo refresh ahora que todo está
         # construido. Sin esto los colores de validación no aparecen porque
@@ -13601,6 +14286,7 @@ class MainWindow(QMainWindow):
         # §(1) "fijar Analysis ID": re-aplicar tras reconstruir (sigue al modelo).
         self._apply_pinned_id_header(
             self.data_table, getattr(self, "_pin_id_t1", False))
+        self._refresh_t1_error_headers()                         # R9
         self._apply_manual_col_widths(self.data_table, "t1")     # M20
         # §37: nº de análisis por muestra en la lista de Panel 1.
         self._refresh_sample_counts()
@@ -13610,43 +14296,15 @@ class MainWindow(QMainWindow):
         _flush_perf()
 
     def _apply_pinned_id_header(self, table, on):
-        """
-        §(1) Tablas — "fijar Analysis ID". Con `on`, muestra el encabezado
-        VERTICAL de la tabla con el Analysis ID (col 1) por fila (vacío en las
-        filas-encabezado de muestra). El encabezado vertical NO scrollea
-        horizontalmente → la clave queda siempre visible al desplazarse de lado.
-        Con `off`, lo oculta (comportamiento por defecto). Idempotente; se
-        re-llama tras cada reconstrucción de la tabla para seguir al modelo.
-        """
-        vh = table.verticalHeader()
-        if on:
-            for r in range(table.rowCount()):
-                _it0 = table.item(r, 0)
-                _is_hdr = (_it0 is not None and _it0.data(
-                    Qt.ItemDataRole.UserRole) == "sample_header")
-                if _is_hdr:
-                    _lbl = ""
-                else:
-                    _it1 = table.item(r, 1)
-                    _lbl = _it1.text() if _it1 is not None else ""
-                _hi = QTableWidgetItem(_lbl)
-                _hi.setToolTip(_lbl)
-                table.setVerticalHeaderItem(r, _hi)
-            _f = vh.font()
-            _f.setPointSize(8)   # fuente chica → no estira las filas de 14px
-            vh.setFont(_f)
-            vh.setDefaultAlignment(
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        vh.setVisible(on)
-        # La chincheta se muda entre el encabezado de la col 0 y la esquina.
-        for _pc in (getattr(self, "_pin_corner_t1", None),
-                    getattr(self, "_pin_corner_t2", None)):
-            if _pc is not None and _pc._table is table:
-                _pc.reposition()
-        # El GroupHeaderWidget de Tabla 1 calcula su offset desde la posición
-        # GLOBAL del header horizontal (que se corre al mostrar/ocultar el
-        # vertical) → un repaint realinea las etiquetas de grupo. Tabla 2 no
-        # tiene ese overlay (el getattr lo deja en no-op).
+        """"Pin ID": inmoviliza las dos primeras columnas (casilla y Analysis
+        ID) al desplazar la tabla de lado, como en Excel (`_FrozenIdColumns`).
+        Se re-llama tras cada reconstrucción de la tabla (anchos y altos
+        pudieron cambiar)."""
+        fz = getattr(table, "_frozen_ids", None)
+        if fz is None:
+            fz = table._frozen_ids = _FrozenIdColumns(table)
+        fz.set_on(on)
+        # Tabla 1: la banda de grupos deja libre el ancho inmovilizado.
         if table is getattr(self, "data_table", None):
             _gh = getattr(self, "group_header", None)
             if _gh is not None:
@@ -13868,11 +14526,11 @@ class MainWindow(QMainWindow):
         ree = bool(hasattr(self, "ree_check") and self.ree_check.isChecked())
         for act, key, ok, why in (
                 (self._t2_act_meas, "show_measured_ratios", upb,
-                 "Turn U-Pb on (U-Pb ▸ Input) to use this option."),
+                 "There are no U-Pb data in Table 1."),
                 (self._t2_act_ree_n, "include_normalized_ree", ree,
-                 "Turn REE on (Trace ▸ Input) to use this option."),
+                 "There are no REE data in Table 1."),
                 (self._t2_act_ree_raw, "include_raw_ree", ree,
-                 "Turn REE on (Trace ▸ Input) to use this option.")):
+                 "There are no REE data in Table 1.")):
             act.blockSignals(True)
             act.setChecked(bool(cfg.get(key, False)) and ok)
             act.setEnabled(ok and bool(self.current_project))
@@ -13959,6 +14617,9 @@ class MainWindow(QMainWindow):
             keys += [("6_38", "²⁰⁶Pb/²³⁸U age"), ("7_35", "²⁰⁷Pb/²³⁵U age"),
                      ("7_6", "²⁰⁷Pb/²⁰⁶Pb age"), ("best", "Best Age"),
                      ("disc", "Disc %")]
+        if any((e.get("ages") or {}).get("pbc") is not None for e in cr):
+            keys += [("pbc", "²⁰⁶Pb/²³⁸U, common-Pb corrected age"),
+                     ("pbc_f", "Common ²⁰⁶Pb (%)")]
         if any(e.get("ti_t_c") is not None for e in cr):
             keys.append(("ti", "Ti T (°C)"))
         if any((e.get("hf") or {}).get("ehf_t") is not None for e in cr):
@@ -13979,7 +14640,10 @@ class MainWindow(QMainWindow):
         try:
             if key == "conc":
                 return entry.get("conc_age")
-            if key in ("6_38", "7_35", "7_6"):
+            if key == "pbc_f":
+                f = (entry.get("ages") or {}).get("pbc_f")
+                return None if f is None else 100.0 * f
+            if key in ("6_38", "7_35", "7_6", "pbc"):
                 ages = entry.get("ages")
                 return ages.get(key) if ages else None
             if key == "best":
@@ -14013,6 +14677,24 @@ class MainWindow(QMainWindow):
             return None
         return None
 
+    @staticmethod
+    def _restore_table_scroll(table, v, h):
+        """Devuelve una tabla recién repintada a donde estaba (2026-12-30:
+        excluir un análisis de la muestra 5 regresaba a la muestra 1).
+        `setValue` recorta al rango de la barra, y tras vaciar y llenar la
+        tabla Qt aún no lo actualiza (vale 0 hasta el siguiente layout): hay
+        que pedírselo antes."""
+        table.updateGeometries()
+        table.verticalScrollBar().setValue(v)
+        table.horizontalScrollBar().setValue(h)
+
+    @staticmethod
+    def _natural_id_key(text):
+        """Orden de lector para las claves: z2 antes que z10."""
+        import re
+        return [(0, int(p), "") if p.isdecimal() else (1, 0, p.lower())
+                for p in re.split(r"(\d+)", str(text or "")) if p]
+
     def _apply_calc_sort(self, key, descending, mirror):
         """Ordena calc_results DENTRO de cada muestra por `key` (None→final) y
         repinta Tabla 2. Si `mirror`, reordena también las filas de cada muestra
@@ -14024,7 +14706,11 @@ class MainWindow(QMainWindow):
             return
         from itertools import groupby
 
+        _by_id = key == "id"
+
         def _sk(e):
+            if _by_id:
+                return self._natural_id_key(e.get("analysis_id"))
             v = self._calc_sort_value(e, key)
             if v is None:
                 return (1, 0.0)   # sin valor → al final, en ambas direcciones
@@ -14038,7 +14724,8 @@ class MainWindow(QMainWindow):
                            if proj else {})
         new_results = []
         for sname, ents in groups:
-            order = sorted(range(len(ents)), key=lambda i: _sk(ents[i]))
+            order = sorted(range(len(ents)), key=lambda i: _sk(ents[i]),
+                           reverse=_by_id and bool(descending))
             sorted_ents = [ents[i] for i in order]
             new_results.extend(sorted_ents)
             if mirror and sname in samples_by_name:
@@ -14064,6 +14751,8 @@ class MainWindow(QMainWindow):
         # Repintar Tabla 2 desde el modelo reordenado (mismo flujo post-paint que
         # calculate_table2: visibilidad U-Pb + pin header). Los highlights los
         # pinta el propio _paint_table2_from_model.
+        _sv = self.calc_table.verticalScrollBar().value()
+        _sh = self.calc_table.horizontalScrollBar().value()
         self.calc_table.blockSignals(True)
         self.calc_table.setUpdatesEnabled(False)
         try:
@@ -14078,6 +14767,7 @@ class MainWindow(QMainWindow):
         self._apply_pinned_id_header(
             self.calc_table, getattr(self, "_pin_id_t2", False))
         self._apply_manual_col_widths(self.calc_table, "t2")     # M20
+        self._restore_table_scroll(self.calc_table, _sv, _sh)
 
         if mirror:
             # Reconstruir Tabla 1 con el nuevo orden de filas. rebuild_table marca
@@ -14101,14 +14791,12 @@ class MainWindow(QMainWindow):
                 "Sort: no results yet — enter or import data first.", 5000)
             return
         # Claves data-driven (solo columnas con datos). El sort no ofrece trazas.
-        keys = self._numeric_model_keys(include_trace=False)
-        if not keys:
-            self.statusBar().showMessage(
-                "Sort: no numeric column with data to sort by.", 5000)
-            return
+        # 2026-12-30 (Guillermo): la primera regresa al orden de las claves.
+        keys = ([("id", "Analysis ID (original order)")]
+                + self._numeric_model_keys(include_trace=False))
         # Última configuración usada (se recuerda dentro de la sesión).
-        _saved = getattr(self, "_calc_sort_cfg",
-                         {"key": "conc", "desc": False, "mirror": True})
+        _saved = getattr(self, "_calc_sort_cfg", None) or {
+            "key": "id", "desc": False, "mirror": True}
 
         dlg = QDialog(self)
         dlg.setWindowTitle("Sort rows — Table 2")
@@ -14361,8 +15049,9 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(14, 14, 14, 14); lay.setSpacing(10)
         _hint = QLabel(
             f"Grains that meet this rule are assigned to '{sdict['name']}' — "
-            "within its scope — when you press OK in Manage Sets, and grains "
-            "that stop meeting it go back to Unassigned. Grains the rule "
+            "within its scope — when you press OK in Manage Sets and after "
+            "every recalculation; grains that stop meeting it go back to "
+            "Unassigned. Grains the rule "
             "never captured keep their manual assignment.")
         _hint.setWordWrap(True)
         _hint.setStyleSheet(
@@ -14565,8 +15254,8 @@ class MainWindow(QMainWindow):
                     return _fail("Enter at least one limit — leave the other "
                                  "empty for an open range.")
                 try:
-                    lo = float(_a) if _a else None
-                    hi = float(_b) if _b else None
+                    lo = _typed_float(_a) if _a else None
+                    hi = _typed_float(_b) if _b else None
                 except ValueError:
                     return _fail("Min and max must be numbers (or empty for "
                                  "'no limit'). Type the number only — '3', "
@@ -14722,6 +15411,8 @@ class MainWindow(QMainWindow):
                 try:
                     v = float(text)
                 except ValueError:
+                    return None
+                if not math.isfinite(v):      # "NaN"/"inf" = sin dato
                     return None
                 return max(v, 0.0)
         return None
@@ -15105,6 +15796,11 @@ class MainWindow(QMainWindow):
         """
         dyn = entry["render"]["dynamic"]
 
+        # N10: la edad usada se escribe con los decimales del usuario, pero lo
+        # que se grafica es lo de siempre (a 1 Ma, `hf_age_whole`): los
+        # decimales no deben cambiar ningún resultado.
+        whole = entry["render"].get("hf_age_whole") or {}
+
         def _val(map_key):
             col = hf_col_map.get(map_key)
             if col is None:
@@ -15113,7 +15809,7 @@ class MainWindow(QMainWindow):
             if not payload or not payload[0]:
                 return None
             try:
-                return float(payload[0])
+                return float(whole.get(map_key, payload[0]))
             except (ValueError, TypeError):
                 return None
 
@@ -15410,11 +16106,13 @@ class MainWindow(QMainWindow):
 
         def _fmt_with_sigma(mean_t, sigma_2pop, n, total=None):
             if sigma_2pop is not None:
+                sigma_2pop, _pc, _sf = self._err_parts(mean_t, sigma_2pop,
+                                                       False)
                 return (
                     f'<span style="color:#5fd75f;">{mean_t:>4.0f}</span>'
                     + '<span style="color:#808080;"> ± </span>'
                     + f'<span style="color:#5fd75f;">{sigma_2pop:>3.0f}</span>'
-                    + '<span style="color:#d0d0d0;"> °C</span>'
+                    + f'<span style="color:#d0d0d0;"> °C{_sf}</span>'
                     + '<span style="color:#808080;">   (n = </span>'
                     + f'<span style="color:#5fd75f;">{_n_str(n, total)}</span>'
                     + '<span style="color:#808080;">)</span>'
@@ -15549,6 +16247,7 @@ class MainWindow(QMainWindow):
         "7_35":      "²⁰⁷Pb/²³⁵U",
         "7_6":       "²⁰⁷Pb/²⁰⁶Pb",
         "concordia": "Concordia age",
+        "pbc":       "²⁰⁶Pb/²³⁸U, common-Pb corrected",
     }
 
     def _refresh_wmean_summary_widget(self, results_by_bucket, age_source_label,
@@ -15605,14 +16304,23 @@ class MainWindow(QMainWindow):
         def _fmt_result(res, total=None):
             n = res["n"]
             mean = res["mean"]
+            _d = self._age_dec(1)                 # N10
+
+            def _err_u(e2):
+                """Error de salida y lo que va después: ("6", " Ma (1σ)")."""
+                v, pc, sf = self._err_parts(mean, e2)
+                return ((self._fmt_pct(v), f"%{sf}") if pc else
+                        (f"{v:.{self._dec_nonzero(v, _d)}f}", f" Ma{sf}"))
+            _b, _bu = _err_u(res["sigma_int_2se"])
+            _mu = " Ma" if _bu.startswith("%") else ""
             n_str = (f"{n}/{total}"
                      if (total is not None and total > n) else f"{n}")
             if n == 1:
                 return (
-                    f'<span style="color:#5fd75f;">{mean:>7.1f}</span>'
-                    f'<span style="color:#808080;"> ± </span>'
-                    f'<span style="color:#5fd75f;">{res["sigma_int_2se"]:.1f}</span>'
-                    f'<span style="color:#d0d0d0;"> Ma</span>'
+                    f'<span style="color:#5fd75f;">{mean:>7.{_d}f}</span>'
+                    f'<span style="color:#808080;">{_mu} ± </span>'
+                    f'<span style="color:#5fd75f;">{_b}</span>'
+                    f'<span style="color:#d0d0d0;">{_bu}</span>'
                     f'<span style="color:#808080;">   (n = {n_str}, '
                     f'single analysis)</span>'
                 )
@@ -15620,10 +16328,10 @@ class MainWindow(QMainWindow):
             p = res["p_mswd"]
             p_txt = (f'{p:.1f}%' if p is not None else 'n/a')
             base = (
-                f'<span style="color:#5fd75f;">{mean:>7.1f}</span>'
-                f'<span style="color:#808080;"> ± </span>'
-                f'<span style="color:#5fd75f;">{res["sigma_int_2se"]:.1f}</span>'
-                f'<span style="color:#d0d0d0;"> Ma</span>'
+                f'<span style="color:#5fd75f;">{mean:>7.{_d}f}</span>'
+                f'<span style="color:#808080;">{_mu} ± </span>'
+                f'<span style="color:#5fd75f;">{_b}</span>'
+                f'<span style="color:#d0d0d0;">{_bu}</span>'
                 f'<span style="color:#808080;">   MSWD = </span>'
                 f'<span style="color:#5fd75f;">{mswd:.2f}</span>'
                 f'<span style="color:#808080;">   P(MSWD) = </span>'
@@ -15634,7 +16342,7 @@ class MainWindow(QMainWindow):
                 base += (
                     f'<br><span style="color:#d78f5f;">      ↳ overdispersed '
                     f'(MSWD &gt; {res["wc_upper"]:.2f}, Wendt &amp; Carl 1991): '
-                    f'expanded ± {res["sigma_ext_2se"]:.1f} Ma</span>'
+                    f'expanded ± {"".join(_err_u(res["sigma_ext_2se"]))}</span>'
                 )
             return base
  
@@ -15759,15 +16467,21 @@ class MainWindow(QMainWindow):
                 _mswd = _d["mswd"]
                 _mswd_s = (f"{_mswd:.2f}" if isinstance(_mswd, (int, float))
                            else "n/a")
+                _cd = self._age_dec(1)
+                _cv, _cp, _cs = self._err_parts(_d["t"], _d["t2"])
+                _ce = (self._fmt_pct(_cv) if _cp
+                       else f"{_cv:.{self._dec_nonzero(_cv, _cd)}f}")
                 lines_html.append(
                     '<span style="color:#808080;">    ▸ </span>'
                     f'<span style="color:#5fafd7;">'
                     f'{self._halpin_bucket_label(key)}</span>'
                     '<span style="color:#808080;"> → </span>'
-                    f'<span style="color:#5fd75f;">{_d["t"]:.1f}</span>'
-                    '<span style="color:#808080;"> ± </span>'
-                    f'<span style="color:#5fd75f;">{_d["t2"]:.1f}</span>'
-                    '<span style="color:#d0d0d0;"> Ma</span>'
+                    f'<span style="color:#5fd75f;">{_d["t"]:.{self._age_dec(1)}f}</span>'
+                    f'<span style="color:#808080;">{" Ma" if _cp else ""} ± '
+                    '</span>'
+                    f'<span style="color:#5fd75f;">{_ce}</span>'
+                    f'<span style="color:#d0d0d0;">{"%" if _cp else " Ma"}'
+                    f'{_cs}</span>'
                     '<span style="color:#808080;">   MSWD = </span>'
                     f'<span style="color:#5fd75f;">{_mswd_s}</span>'
                     f'<span style="color:#808080;">   (n = '
@@ -15795,6 +16509,8 @@ class MainWindow(QMainWindow):
                     if not hf:
                         continue
                     _pct = (100.0 * hf["k"] / hf["n"]) if hf["n"] else 0.0
+                    _hv, _hp, _hs = self._err_parts(hf["mean"],
+                                                    hf["sigma_2se"], False)
                     lines_html.append(
                         '<span style="color:#808080;">    ▸ </span>'
                         f'<span style="color:#5fafd7;">'
@@ -15802,8 +16518,8 @@ class MainWindow(QMainWindow):
                         '<span style="color:#808080;"> → εHf(t) = </span>'
                         f'<span style="color:#5fd75f;">{hf["mean"]:.1f}</span>'
                         '<span style="color:#808080;"> ± </span>'
-                        f'<span style="color:#5fd75f;">{hf["sigma_2se"]:.1f}</span>'
-                        '<span style="color:#808080;">   MSWD = </span>'
+                        f'<span style="color:#5fd75f;">{_hv:.1f}</span>'
+                        f'<span style="color:#808080;">{_hs}   MSWD = </span>'
                         f'<span style="color:#5fd75f;">{hf["mswd"]:.2f}</span>'
                         '<span style="color:#808080;">   </span>'
                         f'<span style="color:#5fd75f;">{hf["k"]}/{hf["n"]}</span>'
@@ -15867,6 +16583,21 @@ class MainWindow(QMainWindow):
     _QA_TI_HI_C = 1300.0
     _QA_ITEMS_CAP = 12               # máx. análisis listados por check (luego "…")
 
+    @staticmethod
+    def _ti_param_problems(params):
+        """Lo que no puede ser en P (kbar), aTiO₂ y aSiO₂ de una muestra, como
+        lista de textos. Vacío = nada que decir (o el campo está vacío)."""
+        out = []
+        params = params or {}
+        for key, lbl in (("aTiO2", "aTiO₂"), ("aSiO2", "aSiO₂")):
+            v = params.get(key)
+            if v is not None and not 0 < v <= 1:
+                out.append(f"{lbl} = {v:g} (an activity goes from 0 to 1)")
+        v = params.get("P")
+        if v is not None and not 0 <= v <= 60:
+            out.append(f"P = {v:g} kbar (expected 0–60 kbar)")
+        return out
+
     def _run_data_qa(self):
         """Corre la batería de chequeos de calidad sobre el modelo `calc_results`
         (fuente única de verdad, §12) + las celdas crudas de Tabla 1. NO computa
@@ -15897,6 +16628,7 @@ class MainWindow(QMainWindow):
 
         # Acumuladores por check (rango físico).
         warn_rho, warn_ratio, warn_sigma, warn_age = [], [], [], []
+        warn_r76 = []
         warn_hf_ratio, warn_hf_tdm, warn_ti = [], [], []
 
         # Etiquetas de columna cruda de Tabla 1 (índices FIJOS, ver UPB_COLUMNS).
@@ -15917,11 +16649,18 @@ class MainWindow(QMainWindow):
             aid = e.get("analysis_id") or "(no ID)"
 
             # ── Rango físico ────────────────────────────────────────────────
-            rho = e.get("rho")
+            # 2026-12-30: sobre lo ESCRITO en Tabla 1. `e["rho"]` ya viene
+            # recortado a [−1, 1], así que este aviso no podía salir nunca.
+            raw = (e.get("vrow") or {}).get("raw_cells", {}) or {}
+            rho = _f(raw, 8)
             if rho is not None and not (-1.0 <= rho <= 1.0):
                 warn_rho.append((sample, aid, f"ρ = {rho:.3g}"))
 
-            raw = (e.get("vrow") or {}).get("raw_cells", {}) or {}
+            # R1: solo donde la 7/6 ES la edad que se usa.
+            if ((e.get("vrow") or {}).get("r76_source") == "no_rho"
+                    and "7/6" in str(e.get("best_age_label") or "")):
+                warn_r76.append((sample, aid, "ρ = 0 assumed"))
+
             for _c, _lbl in _ratio_cols:
                 v = _f(raw, _c)
                 if v is not None and v <= 0:
@@ -15972,8 +16711,38 @@ class MainWindow(QMainWindow):
             if e.get("excluded_from_mean"):
                 excluded += 1
 
+        # Filas con datos pero SIN Analysis ID: no entran a ningún cálculo y
+        # antes desaparecían sin una palabra (2026-12-30).
+        warn_noid = []
+        for smp in (self.projects.get(self.current_project) or {}).get(
+                "samples", []):
+            if not smp.get("active"):
+                continue
+            for i, row in enumerate(smp.get("rows") or []):
+                cells = row.get("cells") or {}
+                if not str(cells.get(1, "") or "").strip() and (
+                        self._row_has_upb_cells(cells)
+                        or self._row_has_dynamic_data(cells)):
+                    warn_noid.append((smp["name"], f"row {i + 1}",
+                                      "not used in any calculation"))
+
+        # P, aTiO₂ y aSiO₂ de la muestra: un 7 por 0.7 daba 592 °C en vez de
+        # 783 °C sin que nada lo dijera (T sigue dentro del rango normal).
+        warn_tipar = []
+        if self._ti_has_data():
+            for smp in (self.projects.get(self.current_project) or {}).get(
+                    "samples", []):
+                if smp.get("active"):
+                    warn_tipar += [
+                        (smp["name"], "Ti window", txt) for txt in
+                        self._ti_param_problems(smp.get("thermometry_params"))]
+
         _warn_groups = (
+            ("Row with data but no Analysis ID", warn_noid),
+            ("Ti thermometry parameters out of range", warn_tipar),
             ("Rho outside [−1, 1]", warn_rho),
+            ("Best age is ²⁰⁷Pb/²⁰⁶Pb, derived without a valid Rho "
+             "(±2σ probably too large)", warn_r76),
             ("Non-positive isotopic ratio", warn_ratio),
             ("Non-positive ±2σ uncertainty", warn_sigma),
             (f"Age outside 0–{int(self._QA_AGE_MAX_MA)} Ma", warn_age),
@@ -17757,6 +18526,106 @@ class MainWindow(QMainWindow):
             "wc_upper": wc_upper, "overdispersed": overdispersed,
         }
  
+    # ── N5 (2026-12-31): corrección de Pb común por el método del ²⁰⁷Pb ─────
+    # Clean-room desde las ecuaciones del apéndice A de Chew et al. (2011,
+    # Chemical Geology 280, 200–216; ec. A.8) y el modelo de dos etapas de
+    # Stacey & Kramers (1975, EPSL 26, 207–221): los parámetros están cotejados
+    # con su Tabla 8 (3.70 Ga, 11.152 y 12.998, hoy 18.700 y 15.628; μ = 9.74).
+    @staticmethod
+    def _stacey_kramers_76(t_ma):
+        """²⁰⁷Pb/²⁰⁶Pb de la corteza a la edad `t_ma` (2ª etapa del modelo de
+        Stacey & Kramers 1975: desde 3.70 Ga, μ = 9.735). Lleva el ²³⁸U/²³⁵U
+        con que se ajustó el modelo (137.88), no el del programa: así
+        reproduce su composición actual, 18.700 y 15.628."""
+        t = max(0.0, float(t_ma)) * 1e6
+        t0, mu = 3.70e9, 9.735
+        p64 = 11.152 + mu * (math.exp(LAMBDA_U238 * t0)
+                             - math.exp(LAMBDA_U238 * t))
+        p74 = 12.998 + mu / 137.88 * (math.exp(LAMBDA_U235 * t0)
+                                      - math.exp(LAMBDA_U235 * t))
+        return p74 / p64
+
+    def _pb207_corrected_age(self, y, m, sy, sm, rho_ym,
+                             c0=None, sc_rel=0.025, seed_ma=None):
+        """Edad ²⁰⁶Pb/²³⁸U corregida por el método del ²⁰⁷Pb.
+
+        y = ²⁰⁶Pb/²³⁸U, m = ²⁰⁷Pb/²⁰⁶Pb (total), con 1σ y su correlación;
+        c0 = ²⁰⁷Pb/²⁰⁶Pb inicial (None = Stacey & Kramers a la edad del grano);
+        sc_rel = 1σ relativa del inicial.
+
+            f = (m − r*) / (c − r*)        r*(t) = ²⁰⁷Pb*/²⁰⁶Pb* concordante
+            (1 − f)·y = e^(λ238·t) − 1
+
+        r* (y c con el modelo) dependen de t → se resuelve iterando desde la
+        edad medida. Un f ligeramente negativo se conserva: es ruido alrededor
+        de cero, y cortarlo sesgaría las medias hacia edades jóvenes.
+        Devuelve (t_ma, ±2σ, f) o None si no hay solución."""
+        l8, l5 = LAMBDA_U238 * 1e6, LAMBDA_U235 * 1e6
+
+        def _solve(yy, mm, kc, t):
+            f = 0.0
+            for _ in range(200):
+                e8 = math.expm1(l8 * t)
+                rs = (math.expm1(l5 * t) / e8 / U238_U235_RATIO if e8 > 0
+                      else l5 / l8 / U238_U235_RATIO)
+                c = kc * (c0 if c0 is not None
+                          else self._stacey_kramers_76(t))
+                if c - rs < 1e-6:
+                    return None
+                f = (mm - rs) / (c - rs)
+                arg = (1.0 - f) * yy
+                if arg <= 0:               # todo (o más) sería Pb común
+                    return None
+                t2 = math.log1p(arg) / l8
+                if t2 > 4500:
+                    return None
+                if abs(t2 - t) < 1e-7 * max(1.0, t):
+                    return t2, f
+                t = t2
+            return None
+
+        try:
+            if not all(math.isfinite(v) for v in (y, m, sy, sm)) or y <= 0:
+                return None
+            seed = (seed_ma if seed_ma and seed_ma > 0
+                    else math.log1p(y) / l8)
+            base = _solve(y, m, 1.0, seed)
+            if base is None:
+                return None
+            t, f = base
+            # Derivadas numéricas centradas (pasos chicos: el error ya puede
+            # ser grande en un zircón joven y no debe salirse del dominio).
+            def _d(iy, im, ic, h):
+                a = _solve(y + iy * h, m + im * h, 1.0 + ic * h, t)
+                b = _solve(y - iy * h, m - im * h, 1.0 - ic * h, t)
+                return None if a is None or b is None else (
+                    (a[0] - b[0]) / (2 * h))
+            dy, dm = _d(1, 0, 0, y * 1e-4), _d(0, 1, 0, 1e-5)
+            dc = _d(0, 0, 1, 1e-4)
+            if None in (dy, dm, dc):
+                return None
+            rho = max(-1.0, min(1.0, rho_ym or 0.0))
+            var = ((dy * sy) ** 2 + (dm * sm) ** 2
+                   + 2 * rho * dy * dm * sy * sm + (dc * sc_rel) ** 2)
+            return t, 2.0 * math.sqrt(max(var, 0.0)), f
+        except (ValueError, OverflowError, ZeroDivisionError, TypeError):
+            return None
+
+    @staticmethod
+    def _pbc_settings(p4):
+        """(encendida, c0|None, 1σ relativa) de la corrección de Pb común.
+        Con el modelo: 5 % (2σ), como Chew et al. (2011)."""
+        on = bool((p4 or {}).get("pbc_enabled", False))
+        if (p4 or {}).get("pbc_initial", "sk") == "typed":
+            try:
+                c0 = _typed_float(p4.get("pbc_r76", ""))
+                sc = abs(_typed_float(p4.get("pbc_r76_2s", "") or "0"))
+                if 0.2 < c0 < 2.0:
+                    return on, c0, sc / 2.0 / c0
+            except (ValueError, TypeError):
+                pass
+        return on, None, 0.025
+
     def _select_age_for_wmean(self, ages, best_age_label, source,
                               conc_age=None, conc_2se=None):
         """
@@ -17777,7 +18646,8 @@ class MainWindow(QMainWindow):
             if best_age_label == "7/6":
                 return (ages.get("7_6"), ages.get("7_6_se"))
             return (ages.get("6_38"), ages.get("6_38_se"))
-        # source es "6_38" | "7_35" | "7_6"
+        # source es "6_38" | "7_35" | "7_6" | "pbc" (N5: 6/38 corregida por Pb
+        # común; vive en el mismo dict y sólo existe con la corrección on)
         return (ages.get(source), ages.get(source + "_se"))
 
     def _kde_age_source(self, cfg=None):
@@ -17796,6 +18666,8 @@ class MainWindow(QMainWindow):
         # Ola 17 · L1: sin "Concordia age" encendida no hay edad de concordia
         # por análisis → la Best age (su Settings ▸ Age lo dice).
         if src == "concordia" and not p4.get("compute_concordia", False):
+            src = "best"
+        if src == "pbc" and not p4.get("pbc_enabled", False):    # N5
             src = "best"
         return src
 
@@ -17821,6 +18693,8 @@ class MainWindow(QMainWindow):
         # edades de concordia que promediar → la Best age (el diálogo del
         # Weighted mean lo dice en su 2 · Age).
         if src == "concordia" and not p4cfg.get("compute_concordia", False):
+            src = "best"
+        if src == "pbc" and not p4cfg.get("pbc_enabled", False):      # N5
             src = "best"
         return (
             src,
@@ -18352,6 +19226,34 @@ class MainWindow(QMainWindow):
         }
 
 
+    @staticmethod
+    def _r76_uncertainty_source(row_cells):
+        """De dónde sale la ±2σ de ²⁰⁷Pb/²⁰⁶Pb de una fila calculada desde sus
+        razones (R1, 2026-12-30). Devuelve (fuente, ρ que se usa):
+          ("measured", None)  la razón 7/6 y su ±2σ están en Tabla 1;
+          ("rho", ρ)          deducida de 7/35 y 6/38, con la Rho de la fila;
+          ("no_rho", 0.0)     deducida, y la Rho falta o no es válida (no es un
+                              número, o está fuera de [−1, 1]): se suman los
+                              errores como independientes. Con ρ > 0, que es
+                              lo normal, la ±2σ sale de MÁS, nunca de menos.
+        ÚNICA casa de esa decisión: la leen el cálculo, el tooltip de Tabla 2,
+        Data QA y Methods.
+        """
+        def _num(c):
+            try:
+                v = float(str(row_cells.get(c, "") or "").strip())
+            except (ValueError, TypeError):
+                return None
+            return v if math.isfinite(v) else None
+        if _num(2) is not None and _num(3) is not None:
+            return ("measured", None)
+        rho = _num(8)
+        if rho is None or not -1.0 <= rho <= 1.0:
+            return ("no_rho", 0.0)
+        # Mismo tope que _derive_rho_from_ages: con |ρ| = 1 y errores iguales
+        # la ±2σ sería 0 (peso infinito en la media).
+        return ("rho", max(-0.9999, min(0.9999, rho)))
+
     def _compute_ages_from_ratios(self, row_cells, propagation_method):
         """
         Calcula las tres edades U-Pb desde los ratios isotópicos de una fila.
@@ -18363,7 +19265,7 @@ class MainWindow(QMainWindow):
               col 2 = ²⁰⁷Pb/²⁰⁶Pb,  col 3 = ±2se
               col 4 = ²⁰⁷Pb/²³⁵U,   col 5 = ±2se
               col 6 = ²⁰⁶Pb/²³⁸U,   col 7 = ±2se
-            Rho (col 8) no se usa aquí, solo en Panel 5.
+              col 8 = Rho: solo si la 7/6 no está y hay que deducirla.
         propagation_method : int
             PROPAGATION_ANALYTICAL o PROPAGATION_MONTE_CARLO.
 
@@ -18402,23 +19304,21 @@ class MainWindow(QMainWindow):
 
         # Derivar r_7/6 desde la identidad isotópica:
         #   r_7/6 = r_7/35 / (137.818 · r_6/38)
-        # Para ±2σ usamos propagación cuadrática asumiendo independencia
-        # entre 7/35 y 6/38 (aproximación razonable cuando r_7/6 no fue
-        # medido directamente — el reductor no reportó la covarianza).
+        # y su ±2σ con la correlación entre las dos (errores relativos):
+        #   s²(7/6) = s²(7/35) + s²(6/38) − 2ρ·s(7/35)·s(6/38)
+        # Las dos comparten el error de la ²⁰⁶Pb/²³⁸U, que se cancela al
+        # dividir. Hasta 2026-12-30 se ignoraba la Rho: con ρ = 0.93 la ±2σ
+        # salía 3–4 veces mayor. Sin Rho válida, ρ = 0 (lo de antes).
         if r_7_6 is None or se_7_6 is None:
             if r_6_38 <= 0:
                 return None
         if (r_7_6 is None or se_7_6 is None) and r_7_35 > 0:
             r_7_6 = r_7_35 / (U238_U235_RATIO * r_6_38)
-            # σ relativa al cuadrado = (σ_7/35/r_7/35)² + (σ_6/38/r_6/38)²
-            # como ±2σ → 1σ → propagar → ±2σ
-            sig_1_7_35 = se_7_35 / 2.0
-            sig_1_6_38 = se_6_38 / 2.0
-            rel_var = ((sig_1_7_35 / r_7_35) ** 2
-                       + (sig_1_6_38 / r_6_38) ** 2)
-            import math
-            sig_1_7_6 = r_7_6 * math.sqrt(rel_var)
-            se_7_6 = 2.0 * sig_1_7_6
+            rho = self._r76_uncertainty_source(row_cells)[1] or 0.0
+            s75 = se_7_35 / r_7_35              # ±2σ relativas
+            s68 = se_6_38 / r_6_38
+            se_7_6 = r_7_6 * math.sqrt(
+                max(s75 ** 2 + s68 ** 2 - 2.0 * rho * s75 * s68, 0.0))
 
         # 2. Elegir el par de helpers según el método de propagación
         if propagation_method == PROPAGATION_MONTE_CARLO:
@@ -18808,6 +19708,10 @@ class MainWindow(QMainWindow):
 
         samples = self.projects[self.current_project]["samples"]
         result = []
+        # R9: columnas de error que NO vienen en ±2σ absoluto (vacío = lo usual).
+        _err_cols = [(c, par, t) for c, (par, grp)
+                     in self._t1_error_columns().items()
+                     if (t := self._t1_error_type(grp)) != _ERR_DEFAULT]
 
         for sample in samples:
             if not sample["active"]:
@@ -18821,6 +19725,10 @@ class MainWindow(QMainWindow):
                 analysis_id = cells.get(1, "").strip()
                 if not analysis_id:
                     continue
+                typed_cells = cells
+                cells = self._finite_cells(cells)
+                if _err_cols:
+                    cells = self._errors_to_2s_abs(cells, _err_cols)
 
                 # HfIn-2b: sin U-Pb, validez permisiva (decisión de
                 # Guillermo): Analysis ID + cualquier dato dinámico (Hf,
@@ -18859,6 +19767,7 @@ class MainWindow(QMainWindow):
                 # 3. Elegir fuente según modo y disponibilidad
                 ages = None
                 disc_t1 = ""
+                manual_ages = False
 
                 if is_calculate:
                     # Preferimos ratios; si no, fallback a edades manuales
@@ -18869,12 +19778,14 @@ class MainWindow(QMainWindow):
                     if ages is None and has_ages:
                         ages = self._read_ages_from_manual_cols(cells)
                         if ages is not None:
+                            manual_ages = True
                             disc_t1 = cells.get(15, "").strip()
                 else:
                     # MANUAL: preferimos edades; si no, fallback a ratios
                     if has_ages:
                         ages = self._read_ages_from_manual_cols(cells)
                         if ages is not None:
+                            manual_ages = True
                             disc_t1 = cells.get(15, "").strip()
                     if ages is None and has_ratios:
                         ages = self._compute_ages_from_ratios(
@@ -18909,7 +19820,7 @@ class MainWindow(QMainWindow):
                         "disc_t1":        "",
                         "raw_cells":      cells,
                         "invalid_reason": self._invalid_upb_reason(
-                            cells, has_ratios, has_ages),
+                            typed_cells, has_ratios, has_ages),
                     })
                     continue
 
@@ -18920,12 +19831,25 @@ class MainWindow(QMainWindow):
                     "disc_t1":        disc_t1,
                     "raw_cells":      cells,
                     "invalid_reason": None,
+                    # De dónde sale la ±2σ de 7/6 (None: edad escrita a mano).
+                    "r76_source":     (
+                        None if manual_ages or ages.get("7_6") is None
+                        else self._r76_uncertainty_source(cells)[0]),
                 })
 
             result.append((sample["name"], valid_rows))
 
         return result
 
+
+    _R76_TIPS = {
+        "rho": ("²⁰⁷Pb/²⁰⁶Pb was not entered: it and its ±2σ come from "
+                "²⁰⁷Pb/²³⁵U and ²⁰⁶Pb/²³⁸U, using the Rho of Table 1."),
+        "no_rho": ("²⁰⁷Pb/²⁰⁶Pb was not entered and there is no valid Rho in "
+                   "Table 1: this ±2σ takes the two ratios as uncorrelated "
+                   "(ρ = 0), so it is probably too large. Enter Rho, or the "
+                   "measured ²⁰⁷Pb/²⁰⁶Pb and its ±2σ."),
+    }
 
     @staticmethod
     def _age_na_tips(cells, ages):
@@ -18974,6 +19898,19 @@ class MainWindow(QMainWindow):
             except (ValueError, TypeError):
                 return None
         if not has_ratios and not has_ages:
+            # 2026-12-30: una celda LLENA con algo que no es número ("n.d.",
+            # "16.8%", "NaN") no es un dato faltante; decir cuál es.
+            _names = {4: "²⁰⁷Pb/²³⁵U", 5: "±2σ of ²⁰⁷Pb/²³⁵U",
+                      6: "²⁰⁶Pb/²³⁸U", 7: "±2σ of ²⁰⁶Pb/²³⁸U"}
+            _bad = []
+            for c, nm in _names.items():
+                txt = str(cells.get(c, "") or "").strip()
+                v = _f(c)
+                if txt and (v is None or not math.isfinite(v)):
+                    _bad.append(nm)
+            if _bad:
+                return (", ".join(_bad) + (" is" if len(_bad) == 1 else " are")
+                        + " not a number — check the red cell(s) in Table 1.")
             return ("Incomplete U-Pb data — fill the ratio columns "
                     "(²⁰⁷Pb/²³⁵U, ²⁰⁶Pb/²³⁸U + their ±2σ) or the manual age "
                     "columns.")
@@ -19017,7 +19954,8 @@ class MainWindow(QMainWindow):
                 txt = cells.get(c, "").strip()
                 if txt == "":
                     return False
-                float(txt)
+                if not math.isfinite(float(txt)):
+                    return False
             return True
         except (ValueError, TypeError, AttributeError):
             return False
@@ -19817,7 +20755,8 @@ class MainWindow(QMainWindow):
         # espaciado y su inclinación también definen el encuadre — al quitar
         # una muestra y pulsar Apply quedaba en blanco su hueco.
         "concordia_style": ("mode", "sample", "concordia_show_excluded",
-                            "concordia_sbs_on", "concordia_sbs_samples",
+                            "concordia_sbs_on", "concordia_tw_stack",
+                            "concordia_sbs_samples",
                             "concordia_sbs_gap", "concordia_sbs_spacing",
                             "concordia_sbs_tilt", "concordia_sbs_keep_shape",
                             "concordia_sbs_label_mode",
@@ -20474,7 +21413,8 @@ class MainWindow(QMainWindow):
             var, _at, samp = str(vk).partition("@")
             if not _at or samp != cur:
                 continue
-            if cur == "__all__" and var.startswith(("sbs", "stacked")):
+            if cur == "__all__" and var.startswith(("sbs", "stacked",
+                                                    "twrows")):
                 continue
             views.pop(vk, None)
         self._mark_dirty()
@@ -21215,11 +22155,6 @@ class MainWindow(QMainWindow):
                     and item0.data(Qt.ItemDataRole.UserRole) == "sample_header"):
                 active_row = -1
 
-        # §(1) resaltar el ID pineado: pasar la fila activa al header vertical.
-        _vh = self.calc_table.verticalHeader()
-        if isinstance(_vh, _PinIdHeader):
-            _vh.set_active_row(active_row)
-
         # Filas con checkbox marcado
         checked_rows = set()
         for row in range(self.calc_table.rowCount()):
@@ -21364,10 +22299,189 @@ class MainWindow(QMainWindow):
         if text == "":
             return True          # celda vacía → válida (no hay dato aún)
         try:
-            float(text)          # float() acepta exactamente el formato que queremos
-            return True
+            # float() también acepta "NaN" e "inf" (así exportan una celda
+            # vacía Iolite, pandas o R): no son un dato (2026-12-30).
+            return math.isfinite(float(text))
         except ValueError:
             return False
+
+    @staticmethod
+    def _decimal_comma_fixed(text):
+        """"0,168" → "0.168" (una sola coma, sin punto, y el resultado es un
+        número); None si no aplica. La MISMA regla que ya usaban el pegado y
+        el import, para que teclear el valor no dé otro resultado."""
+        t = (text or "").strip()
+        if t.count(",") != 1 or "." in t:
+            return None
+        cand = t.replace(",", ".")
+        try:
+            float(cand)
+        except ValueError:
+            return None
+        return cand
+
+    # ── R9: tipo de error de Tabla 1 ─────────────────────────────────────────
+    def _t1_error_columns(self):
+        """{columna de error: (columna de su dato, grupo)}; grupo = "upb",
+        "trace" o "hf". En Tabla 1 el error va siempre a la derecha de su
+        dato."""
+        out = {c: (c - 1, "upb") for c, (h, _w) in enumerate(UPB_COLUMNS)
+               if h.startswith("±")}
+        n_fixed = len(UPB_COLUMNS)
+        for i, (h, _w, info) in enumerate(
+                getattr(self.data_table, "dynamic_cols", None) or []):
+            if info is None and h.startswith("±"):
+                name = h.split("\n", 1)[-1]
+                hf = "Hf_meas" in name or name.startswith(("εHf", "Age for Hf"))
+                out[n_fixed + i] = (n_fixed + i - 1, "hf" if hf else "trace")
+        return out
+
+    def _t1_error_type(self, group):
+        """Cómo están escritos en Tabla 1 los errores de ese grupo."""
+        cfg = (self.projects.get(self.current_project) or {}).get(
+            "panel4_config") or {}
+        return _err_type_ok(cfg.get(_ERR_CFG_KEYS[group]))
+
+    @staticmethod
+    def _errors_to_2s_abs(cells, err_cols):
+        """Copia de las celdas de una fila con los errores de `err_cols`
+        [(columna, columna del dato, tipo)] en ±2σ absoluto. Un % sin su dato
+        queda vacío: no hay con qué calcularlo."""
+        out = dict(cells)
+        for c, par, t in err_cols:
+            v = cells.get(c)
+            if isinstance(v, str) and v.strip():
+                out[c] = _convert_error(v, cells.get(par), t) or ""
+        return out
+
+    def _refresh_t1_error_headers(self):
+        """Los encabezados de error de Tabla 1 dicen el tipo declarado. El
+        nombre de fábrica, que es la CLAVE de la columna, sigue en
+        `dynamic_cols` y en `_t1_base_header`."""
+        dt = getattr(self, "data_table", None)
+        if dt is None:
+            return
+        for c, (_par, grp) in self._t1_error_columns().items():
+            it = dt.horizontalHeaderItem(c)
+            if it is None:
+                continue
+            base = self._t1_base_header(c)
+            t = self._t1_error_type(grp)
+            txt = base
+            if t != _ERR_DEFAULT:
+                txt = base.replace("±2", "±" + t[0], 1)
+                if t.endswith("pct"):
+                    txt = (txt.replace("\nabs", "\n%") if "\nabs" in txt
+                           else txt.replace("\n", " %\n", 1))
+            if it.text() != txt:
+                it.setText(txt)
+            tip = ("" if t == _ERR_DEFAULT else
+                   f"Entered as {dict(_ERR_TYPES)[t]}; ZirClock converts it "
+                   "to ±2σ absolute in every calculation.")
+            if it.toolTip() != tip:
+                it.setToolTip(tip)
+
+    def _t1_base_header(self, c):
+        """Encabezado de fábrica de una columna de Tabla 1."""
+        if c < len(UPB_COLUMNS):
+            return UPB_COLUMNS[c][0]
+        dyn = getattr(self.data_table, "dynamic_cols", None) or []
+        i = c - len(UPB_COLUMNS)
+        return dyn[i][0] if i < len(dyn) else ""
+
+    def _add_error_type_row(self, layout, group, what):
+        """Renglón "Errors in Table 1" de los diálogos U-Pb, Trace y Hf.
+        Devuelve el combo; lo escribe `_commit_error_type`."""
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 2, 0, 2)
+        row.setSpacing(8)
+        lbl = QLabel("Errors in Table 1:")
+        lbl.setStyleSheet("color: #0a1a2a; font-size: 12px; font-weight: bold;"
+                          " background: transparent;")
+        combo = QComboBox()
+        combo.setObjectName(f"errType_{group}")
+        for v, t in _ERR_TYPES:
+            combo.addItem(t, v)
+        self._apply_combo_style(combo)
+        combo.setCurrentIndex(max(0, combo.findData(
+            self._t1_error_type(group))))
+        tip = (f"How the uncertainties of {what} are written in\n"
+               "Table 1. Your numbers stay as you typed them: ZirClock "
+               "converts them to ±2σ\nabsolute for every calculation, diagram "
+               "and export. Data that you paste or import\nwith another type "
+               "in the column titles are converted to this one.")
+        for w in (lbl, combo):
+            w.setToolTip(tip)
+        row.addWidget(lbl)
+        row.addWidget(combo)
+        row.addStretch()
+        layout.addLayout(row)
+        return combo
+
+    def _add_error_out_row(self, layout):
+        """Renglón "Errors in the results" del diálogo U-Pb: el tipo de error
+        de SALIDA (ver `_err_out`)."""
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 2, 0, 2)
+        row.setSpacing(8)
+        lbl = QLabel("Errors in the results:")
+        lbl.setStyleSheet("color: #0a1a2a; font-size: 12px; font-weight: bold;"
+                          " background: transparent;")
+        combo = QComboBox()
+        combo.setObjectName("errTypeOut")
+        for v, t in _ERR_TYPES:
+            combo.addItem(t, v)
+        self._apply_combo_style(combo)
+        combo.setCurrentIndex(max(0, combo.findData(self._err_out())))
+        tip = ("How uncertainties are written in Table 2, Results, the legends "
+               "and labels of the\ndiagrams, and the .xlsx export. It covers "
+               "the whole project: U-Pb, Hf and Ti.\n"
+               "1σ values are marked “(1σ)”. Percentages are for ages only: "
+               "εHf and °C stay absolute.\n"
+               "Nothing else changes: the calculations and the bars, boxes and "
+               "bands that are drawn\nstay at ±2σ, and discordia intercepts "
+               "keep their 95% confidence interval.")
+        for w in (lbl, combo):
+            w.setToolTip(tip)
+        row.addWidget(lbl)
+        row.addWidget(combo)
+        row.addStretch()
+        layout.addLayout(row)
+        return combo
+
+    def _commit_error_type(self, cfg, group, combo):
+        cfg[_ERR_CFG_KEYS[group]] = _err_type_ok(combo.currentData())
+        self._refresh_t1_error_headers()
+
+    def _finite_cells(self, cells):
+        """Las celdas de una fila sin "NaN"/"inf" en columnas numéricas
+        (2026-12-30): para el cálculo son celdas VACÍAS. float() los acepta,
+        así que la fila pasaba por válida con edad NaN, y el primer gráfico
+        que la dibujaba tumbaba la app ("Axis limits cannot be NaN or Inf").
+        Devuelve el mismo dict si no hay nada que quitar; nunca toca lo
+        escrito en Tabla 1."""
+        n_fixed = len(UPB_COLUMNS)
+        dyn = getattr(self.data_table, "dynamic_cols", None) or []
+        out = None
+        for c, v in cells.items():
+            if not isinstance(v, str) or not v or not isinstance(c, int):
+                continue
+            # Barato primero: solo letras de nan/inf o un exponente enorme.
+            low = v.strip().lower()
+            if "n" not in low and "e" not in low:
+                continue
+            if c < 2 or (c >= n_fixed and (c - n_fixed >= len(dyn)
+                         or dyn[c - n_fixed][2] is not None)):
+                continue                    # ID, sets y texturas son texto
+            try:
+                bad = not math.isfinite(float(low))
+            except ValueError:
+                continue
+            if bad:
+                if out is None:
+                    out = dict(cells)
+                out[c] = ""
+        return cells if out is None else out
 
 
     def _is_trace_or_ree_column(self, col):
@@ -21489,11 +22603,6 @@ class MainWindow(QMainWindow):
             if item0 is not None and item0.data(Qt.ItemDataRole.UserRole) == "sample_header":
                 active_row = -1   # fila-encabezado no cuenta como activa
 
-        # §(1) resaltar el ID pineado: pasar la fila activa al header vertical.
-        _vh = self.data_table.verticalHeader()
-        if isinstance(_vh, _PinIdHeader):
-            _vh.set_active_row(active_row)
-
         # Filas con checkbox marcado
         checked_rows = set()
         for row in range(self.data_table.rowCount()):
@@ -21579,13 +22688,6 @@ class MainWindow(QMainWindow):
         self._mark_dirty()          # 7a: editar Tabla 1 ⇒ cambios sin guardar
         col = item.column()
         n_fixed = len(UPB_COLUMNS)
-        # M20 (2026-10-24): con el Pin ID encendido, la clave fijada de la
-        # fila sigue a su Analysis ID editado (solo se ponía al reconstruir).
-        if col == 1 and getattr(self, "_pin_id_t1", False):
-            _hi = self.data_table.verticalHeaderItem(item.row())
-            if _hi is not None and _hi.text() != item.text():
-                _hi.setText(item.text())
-                _hi.setToolTip(item.text())
 
         # Determinar si la columna requiere validación numérica
         is_numeric = False
@@ -21612,6 +22714,21 @@ class MainWindow(QMainWindow):
         if not is_numeric:
             return
 
+        _fixed = self._decimal_comma_fixed(item.text())
+        if _fixed is not None and not 2 <= item.column() <= 8:
+            # "1,234" ppm (o Ma) puede ser mil doscientos o uno coma dos: no
+            # se adivina, la celda queda en rojo. En las razones (2–8) sólo
+            # puede ser decimal.
+            try:
+                _typed_float(item.text())
+            except ValueError:
+                _fixed = None
+        if _fixed is not None:
+            self.data_table.blockSignals(True)
+            try:
+                item.setText(_fixed)
+            finally:
+                self.data_table.blockSignals(False)
         valid = self._is_valid_number(item.text())
 
         # Actualizar tooltip de esta celda (el color lo maneja _refresh_row_highlights)
@@ -21629,8 +22746,8 @@ class MainWindow(QMainWindow):
                     pass
             if is_negative_warning:
                 item.setToolTip(
-                    "Negative value (will be processed in Table 2 "
-                    "according to the setting in Trace ▸ Input)"
+                    "Negative value: counted as 0 in the calculations "
+                    "(below detection)."
                 )
             else:
                 item.setToolTip("")
@@ -22938,12 +24055,12 @@ class MainWindow(QMainWindow):
         main_splitter.addWidget(left_splitter)
         main_splitter.addWidget(center_splitter)
         main_splitter.addWidget(panel5)
-        # Paneles izquierdo (1+2) y derecho (5) más estrechos por defecto;
-        # el panel central (3+4) se queda con la mayor proporción porque es
-        # donde está la tabla, que es el área primaria de trabajo.
+        # R4 (2027-01-01): en un proyecto nuevo Visualization recibía 347 de
+        # 1600 px — el rótulo del eje Y salía cortado. Ahora las tablas y el
+        # gráfico se reparten casi por igual y la lista de muestras, lo justo.
         # El usuario puede ajustar arrastrando los splitters; estos son solo
         # los valores iniciales.
-        main_splitter.setSizes([180, 560, 220])
+        main_splitter.setSizes([200, 640, 620])
 
         # Tarea 2 (2026-07-14): referencias para persistir el layout de paneles
         # en el .zirclock (ui_state) — _capture_ui_state/_apply_ui_state.
@@ -23206,6 +24323,14 @@ class MainWindow(QMainWindow):
         self._status_log_win.show()
         self._status_log_win.raise_()
         self._status_log_win.activateWindow()
+
+    def _log_detail(self, text):
+        """Agrega un texto largo (la traza de un error) al ☰ Log sin pasarlo
+        por la barra de estado."""
+        from datetime import datetime
+        self.statusBar()._history.append(
+            (datetime.now().strftime("%H:%M:%S"), text.rstrip()))
+        self._on_new_status_message(text)
 
     def _clear_status_log(self):
         self.statusBar()._history.clear()
@@ -23491,20 +24616,24 @@ class MainWindow(QMainWindow):
             if name in self.projects:
                 QMessageBox.warning(self, "Duplicate", f'A project named "{name}" already exists.')
                 return
-            self.projects[name] = {
-                "samples": [],
-                "dynamic_cols": [],
-                "dynamic_groups": [],
-                "sets": [],
-                "panel2_config": None,
-                "panel4_config": None,
-                "panel5_config": None,
-                # T17: catálogo de texturas (sembrado, viaja en el .zirclock)
-                "texture_catalog": _default_texture_catalog(),
-            }
-            self.project_combo.addItem(name)
-            self.project_combo.setCurrentText(name)
-            self._mark_dirty()      # 7a: proyecto nuevo ⇒ cambios sin guardar
+            self._create_project(name)
+
+    def _create_project(self, name):
+        """Da de alta un proyecto vacío y lo deja activo."""
+        self.projects[name] = {
+            "samples": [],
+            "dynamic_cols": [],
+            "dynamic_groups": [],
+            "sets": [],
+            "panel2_config": None,
+            "panel4_config": None,
+            "panel5_config": None,
+            # T17: catálogo de texturas (sembrado, viaja en el .zirclock)
+            "texture_catalog": _default_texture_catalog(),
+        }
+        self.project_combo.addItem(name)
+        self.project_combo.setCurrentText(name)
+        self._mark_dirty()      # 7a: proyecto nuevo ⇒ cambios sin guardar
 
 
     # ── Guardar / abrir proyecto (§roadmap-6) ────────────────────────────────
@@ -24042,7 +25171,7 @@ class MainWindow(QMainWindow):
         ⌘S lo guarda ahí — escribiendo el workspace entero — en vez de
         preguntar dónde crear un archivo suelto. "Save As" sí crea siempre
         un archivo propio, y desde entonces ese es su lugar."""
-        import json, datetime
+        import datetime
         name = name or self.current_project
         if not name or name not in self.projects:
             QMessageBox.warning(self, "No Project",
@@ -24056,7 +25185,8 @@ class MainWindow(QMainWindow):
             return self._save_workspace(path=self._workspace_file)
         if save_as or not path:
             path, _ = QFileDialog.getSaveFileName(
-                self, f"Save project '{name}'", f"{name}.zirclock",
+                self, f"Save project '{name}'",
+                f"{_safe_file_name(name)}.zirclock",
                 "ZirClock project (*.zirclock)")
             if not path:
                 return False
@@ -24064,17 +25194,15 @@ class MainWindow(QMainWindow):
                 path += ".zirclock"
         env = {
             "format": ZIRCLOCK_FORMAT,
-            "format_version": ZIRCLOCK_FORMAT_VERSION,
+            "format_version": _file_format_version(self.projects[name]),
             "kind": "project",
             "saved_at": datetime.datetime.now().isoformat(timespec="seconds"),
             "project_name": name,
             "project": self.projects[name],
         }
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(env, f, default=_zirclock_json_default, indent=2,
-                          ensure_ascii=False)
-        except OSError as e:
+            _write_project_json(path, env)
+        except Exception as e:                      # noqa: BLE001
             QMessageBox.critical(self, "Save failed", f"Could not write:\n{e}")
             return False
         self._project_files[name] = path
@@ -24090,6 +25218,41 @@ class MainWindow(QMainWindow):
             win._on_project_saved()
         self._push_recent_file(path)
         self.statusBar().showMessage(f"Saved project '{name}' → {path}", 6000)
+        return True
+
+    def _save_recovery_copy(self):
+        """R3: una COPIA del proyecto activo en otro archivo, tras un error.
+        No cambia su archivo de siempre ni da nada por guardado."""
+        import datetime
+        name = self.current_project
+        if not name or name not in self.projects:
+            return False
+        try:
+            self._sync_current_project_state()
+        except Exception:
+            pass                     # mejor la última versión buena que nada
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Save a copy of '{name}'",
+            f"{_safe_file_name(name)} (copy).zirclock",
+            "ZirClock project (*.zirclock)")
+        if not path:
+            return False
+        if not path.lower().endswith(ZIRCLOCK_EXTENSIONS):
+            path += ".zirclock"
+        try:
+            _write_project_json(path, {
+                "format": ZIRCLOCK_FORMAT,
+                "format_version": _file_format_version(self.projects[name]),
+                "kind": "project",
+                "saved_at": datetime.datetime.now().isoformat(
+                    timespec="seconds"),
+                "project_name": name,
+                "project": self.projects[name],
+            })
+        except Exception as e:                      # noqa: BLE001
+            QMessageBox.critical(self, "Save failed", f"Could not write:\n{e}")
+            return False
+        self.statusBar().showMessage(f"Saved a copy of '{name}' → {path}", 6000)
         return True
 
     def _save_all_unsaved(self):
@@ -24114,7 +25277,7 @@ class MainWindow(QMainWindow):
         preguntar (⌘S de un proyecto que vive en el workspace, 'Save all').
         Devuelve True si quedó guardado; desde ese momento el workspace es
         el archivo de TODOS los proyectos de la sesión."""
-        import json, datetime
+        import datetime
         if not self.projects:
             QMessageBox.warning(self, "Empty", "No projects to save.")
             return False
@@ -24130,17 +25293,15 @@ class MainWindow(QMainWindow):
             path += ".zirclock"
         env = {
             "format": ZIRCLOCK_FORMAT,
-            "format_version": ZIRCLOCK_FORMAT_VERSION,
+            "format_version": _file_format_version(*self.projects.values()),
             "kind": "workspace",
             "saved_at": datetime.datetime.now().isoformat(timespec="seconds"),
             "current_project": self.current_project,
             "projects": self.projects,
         }
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(env, f, default=_zirclock_json_default, indent=2,
-                          ensure_ascii=False)
-        except OSError as e:
+            _write_project_json(path, env)
+        except Exception as e:                      # noqa: BLE001
             QMessageBox.critical(self, "Save failed", f"Could not write:\n{e}")
             return False
         self._workspace_file = path
@@ -24230,7 +25391,8 @@ class MainWindow(QMainWindow):
         self._add_sample_item(name, active=True)
 
     def _paste_block_into_sample(self, name, header_cells, data_rows,
-                                 header_map=None, row_offset=0):
+                                 header_map=None, row_offset=0,
+                                 error_types=None):
         """Vuelca `data_rows` en la muestra `name` por el pipeline del pegado
         (mapeo por encabezados, §33). Requiere que la tabla YA esté
         reconstruida y que la muestra tenga filas suficientes (las crea
@@ -24254,7 +25416,8 @@ class MainWindow(QMainWindow):
             return False
         tsv = "\n".join("\t".join(r) for r in [header_cells] + data_rows)
         self.data_table._paste_text(tsv, start_row_override=anchor,
-                                    header_map_override=header_map)
+                                    header_map_override=header_map,
+                                    error_types=error_types)
         return True
 
     # ── §33/§import multi-muestra (roadmap 10c): Import from .xlsx ────────────
@@ -24266,14 +25429,28 @@ class MainWindow(QMainWindow):
     # como delimitador, `_split_stacked_blocks`) y crea una muestra NUEVA por
     # bloque; un diálogo de preview deja editar nombres / deseleccionar bloques.
     def _import_xlsx(self):
-        if not self.current_project:
-            QMessageBox.warning(self, "No Project",
-                                "Please create or select a project first.")
-            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Import from Excel", "", "Excel files (*.xlsx *.xlsm)")
         if not path:
             return
+        import os
+        # R5 (2027-01-01): sin proyecto abierto ya no manda a crear uno: lo
+        # crea con el nombre del archivo, y si el import se cancela o falla,
+        # lo retira.
+        created = None
+        if not self.current_project:
+            stem = os.path.splitext(os.path.basename(path))[0].strip()
+            created = self._unique_sample_name(stem or "Project",
+                                               set(self.projects))
+            self._create_project(created)
+        try:
+            self._import_xlsx_file(path)
+        finally:
+            if created and not (self.projects.get(created)
+                                or {}).get("samples"):
+                self._discard_empty_project(created)
+
+    def _import_xlsx_file(self, path):
         import os
         import openpyxl
         try:
@@ -24288,8 +25465,7 @@ class MainWindow(QMainWindow):
             (c, (dt.horizontalHeaderItem(c).text()
                  if dt.horizontalHeaderItem(c) else ""))
             for c in range(1, dt.columnCount())
-            if not dt.isColumnHidden(c)
-        ]
+        ]            # también las plegadas: se abren al recibir datos
 
         def _fmt(v):
             if v is None:
@@ -24416,6 +25592,7 @@ class MainWindow(QMainWindow):
         header_cells = None
         chosen = []
         last_sheet = ""
+        file_err_type = None
         user_map = None      # §38 (L2): mapeo confirmado en el diálogo
         try:
             dlg = QDialog(self)
@@ -24510,6 +25687,58 @@ class MainWindow(QMainWindow):
             map_scroll.setWidget(map_holder)
             lay.addWidget(map_scroll)
 
+            # R9 (2027-01-01): de qué tipo son los errores del archivo. Por
+            # defecto, lo que digan sus encabezados; si no dicen, el de Tabla 1.
+            _err_row = QHBoxLayout()
+            _err_lbl = QLabel("Errors in this file:")
+            err_type_combo = QComboBox()
+            err_type_combo.setObjectName("importErrType")
+            err_type_combo.addItem("As the column titles say", None)
+            for _v, _t in _ERR_TYPES:
+                err_type_combo.addItem(_t, _v)
+            self._apply_combo_style(err_type_combo)
+            err_type_combo.setToolTip(
+                "The type of the uncertainties in the sheet. They are "
+                "converted to the\ntype of Table 1 (±2σ absolute, unless you "
+                "changed it in the U-Pb,\nTrace or Hf settings).")
+            _err_row.addWidget(_err_lbl)
+            _err_row.addWidget(err_type_combo)
+            _err_row.addStretch(1)
+            lay.addLayout(_err_row)
+            err_note = QLabel("")
+            err_note.setObjectName("importErrNote")
+            err_note.setWordWrap(True)
+            err_note.setStyleSheet(_HINT_QSS)
+            lay.addWidget(err_note)
+
+            def _refresh_err_note():
+                """Dice qué columnas de error se van a convertir, y desde qué
+                tipo (o que ninguna)."""
+                cols = self._t1_error_columns()
+                hdr = state["header"] or []
+                _names = dict(_ERR_TYPES)
+                forced = err_type_combo.currentData()
+                conv, same = {}, {}
+                for j, cb in state["map_rows"]:
+                    tcol = cb.currentData()
+                    if tcol not in cols:
+                        continue
+                    dst = self._t1_error_type(cols[tcol][1])
+                    src = forced or _header_error_type(
+                        hdr[j] if j < len(hdr) else "", dst)
+                    (same if src == dst else conv).setdefault(
+                        (src, dst), []).append(_col_letter(j + 1))
+                lines = [f"{_names[a]} → converted to {_names[b]}: column"
+                         f"{'s' if len(cs) > 1 else ''} {', '.join(cs)}"
+                         for (a, b), cs in conv.items()]
+                lines += [f"{_names[a]}, no conversion: column"
+                          f"{'s' if len(cs) > 1 else ''} {', '.join(cs)}"
+                          for (a, _b), cs in same.items()]
+                err_note.setText("\n".join(lines) or
+                                 "No error column is mapped.")
+            err_type_combo.currentIndexChanged.connect(
+                lambda *_a: _refresh_err_note())
+
             state = {"header": None, "rows": [], "map_rows": []}
 
             def _clear_vbox(box):
@@ -24592,6 +25821,7 @@ class MainWindow(QMainWindow):
                 no se podía importar porque Trace/REE seguían apagados en
                 Panel 2 — sin destino posible, el importador no reconocía
                 ninguna fila como encabezado y solo decía que no la hallaba."""
+                _refresh_err_note()                         # R9
                 msgs = []
                 if state["header"] is None:
                     msgs.append(
@@ -24728,6 +25958,7 @@ class MainWindow(QMainWindow):
                            (mode.currentData() if mode.isVisible() else "new"))
                           for chk, edit, b, mode in state["rows"]
                           if chk.isChecked()]
+                file_err_type = err_type_combo.currentData()       # R9
                 # §38 (L2): el mapeo que el usuario confirmó/corrigió.
                 user_map = {j: combo.currentData()
                             for j, combo in state["map_rows"]
@@ -24812,6 +26043,7 @@ class MainWindow(QMainWindow):
             _step(f"Importing '{uniq}'…")
             if self._paste_block_into_sample(uniq, header_cells, rows,
                                              header_map=user_map,
+                                             error_types=file_err_type,
                                              row_offset=offset):
                 created.append((uniq, len(rows)))
 
@@ -24911,7 +26143,7 @@ class MainWindow(QMainWindow):
                 p4cfg["export_include_failed"] = include_failed
                 if hasattr(self, "_mark_dirty"):
                     self._mark_dirty()
-        default = f"{self.current_project}.xlsx"
+        default = f"{_safe_file_name(self.current_project)}.xlsx"
         path, _ = QFileDialog.getSaveFileName(
             self, "Export to Excel", default, "Excel files (*.xlsx)")
         if not path:
@@ -25030,7 +26262,7 @@ class MainWindow(QMainWindow):
             if s == "":
                 return None
             try:
-                return float(s.replace(",", "."))
+                return _typed_float(s)      # ambiguo ("1,234") → texto
             except ValueError:
                 return s
 
@@ -25050,8 +26282,8 @@ class MainWindow(QMainWindow):
                 continue
             if c not in _filled:
                 continue
-            hdr = _clean(dt.horizontalHeaderItem(c).text()
-                         if dt.horizontalHeaderItem(c) else "")
+            # R9: el nombre de fábrica — aquí los valores ya van en ±2σ abs.
+            hdr = _clean(self._t1_base_header(c))
             if hdr.lower() == "set":
                 continue
             meas_cols.append((c, hdr))
@@ -25088,7 +26320,9 @@ class MainWindow(QMainWindow):
         # Formatos de DISPLAY (el valor completo se conserva). Las columnas
         # MEDIDAS de T1 quedan en General (ya vienen limpias del input); solo se
         # redondean las CALCULADAS (tienen ruido de float).
-        FMT_AGE, FMT_DISC, FMT_RHO = "0.0", "0.0", "0.000"
+        FMT_DISC, FMT_RHO = "0.0", "0.000"
+        _xd = self._age_dec(1)                    # N10
+        FMT_AGE = "0" + ("." + "0" * _xd if _xd else "")
         FMT_T, FMT_EHF, FMT_HFR, FMT_TDM = "0.0", "0.00", "0.000000", "0"
 
         headers = ["Sample", "Analysis ID"]
@@ -25097,12 +26331,21 @@ class MainWindow(QMainWindow):
         for _c, h in upb_ratio_cols:
             headers.append(h); fmts.append(None)      # input T1 → General
         # (3) Resultados de geocronología: edades + best + disc + rho + concordia.
-        headers += ["²⁰⁶Pb/²³⁸U (Ma)", "±2σ (Ma)", "²⁰⁷Pb/²³⁵U (Ma)",
-                    "±2σ (Ma)", "²⁰⁷Pb/²⁰⁶Pb (Ma)", "±2σ (Ma)"]
-        fmts += [FMT_AGE] * 6
+        _lv, _pc = self._err_head()           # tipo de error de salida
+        _eh = f"{_lv} ({'%' if _pc else 'Ma'})"
+        FMT_ERR = "0.00" if _pc else FMT_AGE
+        headers += ["²⁰⁶Pb/²³⁸U (Ma)", _eh, "²⁰⁷Pb/²³⁵U (Ma)",
+                    _eh, "²⁰⁷Pb/²⁰⁶Pb (Ma)", _eh]
+        fmts += [FMT_AGE, FMT_ERR] * 3
         headers += ["Best age basis", "Disc %", "Rho",
-                    "Concordia age (Ma)", "±2σ (Ma)"]
-        fmts += [None, FMT_DISC, FMT_RHO, FMT_AGE, FMT_AGE]
+                    "Concordia age (Ma)", _eh]
+        fmts += [None, FMT_DISC, FMT_RHO, FMT_AGE, FMT_ERR]
+        _pbc_x = any((e.get("ages") or {}).get("pbc") is not None
+                     for e in self.calc_results)               # N5
+        if _pbc_x:
+            headers += ["Common-Pb corrected ²⁰⁶Pb/²³⁸U (Ma)", _eh,
+                        "Common ²⁰⁶Pb (%)"]
+            fmts += [FMT_AGE, FMT_ERR, "0.0"]
         # (4) Texturas.
         for _c, h in tex_cols:
             headers.append(h); fmts.append(None)
@@ -25116,13 +26359,13 @@ class MainWindow(QMainWindow):
                 headers.append(f"{_elem} (norm.)"); fmts.append("0.0000")
         # (6) Ti termometría.
         if ti_active:
-            headers += ["Ti (°C)", "±σ (°C)"]
+            headers += ["Ti (°C)", f"{_lv} (°C)"]
             fmts += [FMT_T, FMT_T]
         # (7) Isotopía Hf: razones medidas + métricas calculadas.
         for _c, h in hf_meas_cols:
             headers.append(h); fmts.append(None)
         if hf_active:
-            headers += ["εHf(0)", "εHf(t)", "±2σ", "(¹⁷⁶Hf/¹⁷⁷Hf)t",
+            headers += ["εHf(0)", "εHf(t)", _lv, "(¹⁷⁶Hf/¹⁷⁷Hf)t",
                         "TDM (Ma)", "TDM crustal (Ma)", "Hf age used (Ma)"]
             fmts += [FMT_EHF, FMT_EHF, FMT_EHF, FMT_HFR, FMT_TDM, FMT_TDM, FMT_AGE]
         # (8) Metadata.
@@ -25151,14 +26394,25 @@ class MainWindow(QMainWindow):
             # texturas → trazas+REE(+norm) → Ti → Hf → metadata.
             row = [e.get("sample_name", ""), e.get("analysis_id", "")]
             row += [_num(raw.get(c, "")) for c, _h in upb_ratio_cols]     # (2)
+
+            def _eo(v, e2, age=True):          # error de salida
+                x, pc, _s = self._err_parts(v, e2, age)
+                return None if age and _pc and not pc else x
             if ages:                                                      # (3)
-                row += [ages.get("6_38"), ages.get("6_38_se"),
-                        ages.get("7_35"), ages.get("7_35_se"),
-                        ages.get("7_6"), ages.get("7_6_se")]
+                for _k in ("6_38", "7_35", "7_6"):
+                    row += [ages.get(_k),
+                            _eo(ages.get(_k), ages.get(_k + "_se"))]
             else:
                 row += [None] * 6
             row += [e.get("best_age_label") or "", e.get("disc_value"),
-                    e.get("rho"), e.get("conc_age"), e.get("conc_2se")]
+                    e.get("rho"), e.get("conc_age"),
+                    _eo(e.get("conc_age"), e.get("conc_2se"))]
+            if _pbc_x:
+                _ax = ages or {}
+                _fx = _ax.get("pbc_f")
+                row += [_ax.get("pbc"),
+                        _eo(_ax.get("pbc"), _ax.get("pbc_se")),
+                        None if _fx is None else 100.0 * _fx]
             row += [_num(raw.get(c, "")) for c, _h in tex_cols]           # (4)
             row += [_num(raw.get(c, "")) for c, _h in trace_cols]         # (5)
             row += [_num(raw.get(c, "")) for c, _h in ree_cols]
@@ -25170,10 +26424,12 @@ class MainWindow(QMainWindow):
                     _nv = ree_norm_export.get(_elem)
                     row.append(_v / _nv if (_v is not None and _nv) else None)
             if ti_active:                                                 # (6)
-                row += [e.get("ti_t_c"), e.get("ti_sigma_t_anal")]
+                row += [e.get("ti_t_c"), _eo(
+                    e.get("ti_t_c"), e.get("ti_sigma_t_anal"), False)]
             row += [_num(raw.get(c, "")) for c, _h in hf_meas_cols]       # (7)
             if hf_active:
-                row += [hf.get("ehf_0"), hf.get("ehf_t"), hf.get("ehf_t_2se"),
+                row += [hf.get("ehf_0"), hf.get("ehf_t"),
+                        _eo(hf.get("ehf_t"), hf.get("ehf_t_2se"), False),
                         hf.get("hf_sample_t"), hf.get("tdm"), hf.get("tdm_c"),
                         hf.get("age_used")]
             if has_sets:                                                  # (8)
@@ -25201,14 +26457,20 @@ class MainWindow(QMainWindow):
         for _s, _d in (getattr(self, "calc_wmean_all", None) or {}).items():
             if _s != cur and _d.get("results"):
                 blocks.append((_s, _d["results"], _d.get("totals") or {}))
+        _lv, _pc = self._err_head()               # tipo de error de salida
+        _eh = _lv + (" %" if _pc else "")
         headers = ["Bucket", "Age system", "n used", "n total",
-                   "Mean age (Ma)", "±2σ int", "±2σ ext (overdisp.)", "MSWD",
+                   "Mean age (Ma)", f"{_eh} int", f"{_eh} ext (overdisp.)", "MSWD",
                    "P(MSWD)", "Overdispersed"]
         self._export_write_header(ws, headers)
         ws.cell(row=1, column=len(headers) + 2,
                 value=f"Weighted mean diagram: {src}")
-        fmts = [None, None, None, None, "0.0", "0.00", "0.00", "0.00", "0.0",
-                None]
+        _xd = self._age_dec(None)                 # N10 (Auto: 1 y 2)
+        _fa, _fs = (("0.0", "0.00") if _xd is None
+                    else ("0" + ("." + "0" * _xd if _xd else ""),) * 2)
+        if _pc:
+            _fs = "0.00"
+        fmts = [None, None, None, None, _fa, _fs, _fs, "0.00", "0.0", None]
         r = 2
         for _s, _res, _tot in blocks:
             _lbl = self._WMEAN_ALL_LABELS.get(_s, src if _s == cur else _s)
@@ -25216,9 +26478,11 @@ class MainWindow(QMainWindow):
                 n_used = d.get("n")
                 row = [self._export_bucket_label(key), _lbl, n_used,
                        _tot.get(key, n_used), d.get("mean"),
-                       d.get("sigma_int_2se"),
-                       d.get("sigma_ext_2se") if d.get("overdispersed")
-                       else None,
+                       self._err_parts(d.get("mean"),
+                                       d.get("sigma_int_2se"))[0],
+                       self._err_parts(d.get("mean"),
+                                       d.get("sigma_ext_2se"))[0]
+                       if d.get("overdispersed") else None,
                        d.get("mswd"), d.get("p_mswd"),
                        "yes" if d.get("overdispersed") else "no"]
                 self._export_write_row(ws, r, row, fmts)
@@ -25229,7 +26493,8 @@ class MainWindow(QMainWindow):
     def _export_ti_sheet(self, ws):
         """Hoja 'Ti': T media ± σ población por bucket canónico (set-else-sample)."""
         import math
-        headers = ["Bucket", "n", "Mean T (°C)", "SD (°C)", "±2σ pop (°C)"]
+        headers = ["Bucket", "n", "Mean T (°C)", "SD (°C)",
+                   f"{self._err_head(False)[0]} pop (°C)"]
         self._export_write_header(ws, headers)
         fmts = [None, None, "0.0", "0.0", "0.0"]
         by_bucket = {}
@@ -25245,7 +26510,7 @@ class MainWindow(QMainWindow):
             sd = two = None
             if n >= 2:
                 sd = math.sqrt(sum((t - mean) ** 2 for t in temps) / (n - 1))
-                two = 2 * sd
+                two = self._err_parts(mean, 2 * sd, False)[0]
             self._export_write_row(
                 ws, r, [self._export_bucket_label(key), n, mean, sd, two], fmts)
             r += 1
@@ -25255,7 +26520,8 @@ class MainWindow(QMainWindow):
         """Hoja 'Hf': εHf(t) medio ± σ población + TDM medios por bucket."""
         import math
         hf_col_map = (self.calc_columns or {}).get("hf_col_map") or {}
-        headers = ["Bucket", "n", "Mean εHf(t)", "SD", "±2σ pop",
+        headers = ["Bucket", "n", "Mean εHf(t)", "SD",
+                   f"{self._err_head(False)[0]} pop",
                    "Mean TDM (Ma)", "Mean TDM crustal (Ma)"]
         self._export_write_header(ws, headers)
         fmts = [None, None, "0.00", "0.00", "0.00", "0", "0"]
@@ -25277,7 +26543,7 @@ class MainWindow(QMainWindow):
             sd = two = None
             if n >= 2:
                 sd = math.sqrt(sum((x - mean) ** 2 for x in ehf) / (n - 1))
-                two = 2 * sd
+                two = self._err_parts(mean, 2 * sd, False)[0]
             row = [self._export_bucket_label(key), n, mean, sd, two,
                    (sum(tdm) / len(tdm) if tdm else None),
                    (sum(tdmc) / len(tdmc) if tdmc else None)]
@@ -25307,7 +26573,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Not a ZirClock file",
                                 "This file is not a ZirClock project/workspace.")
             return
-        if int(env.get("format_version", 0)) > ZIRCLOCK_FORMAT_VERSION:
+        if int(env.get("format_version", 0)) > ZIRCLOCK_FORMAT_VERSION_MAX:
             r = QMessageBox.question(
                 self, "Newer file",
                 "This file was saved by a newer ZirClock. Try to open anyway?")
@@ -25651,11 +26917,28 @@ class MainWindow(QMainWindow):
             "upb_propagation": PROPAGATION_ANALYTICAL,
             "disc_mode": 0,                            # vs 7/6
             "compute_concordia": False,                # Conc. age opt-in
+            # N5 (2026-12-31): corrección de Pb común (método del ²⁰⁷Pb).
+            # Apagada; las edades medidas no cambian: agrega columnas y una
+            # edad más para elegir. "sk" = Stacey & Kramers; "typed" = la
+            # composición inicial escrita (±2σ absoluta).
+            "pbc_enabled": False,
+            "pbc_initial": "sk",
+            "pbc_r76": "",
+            "pbc_r76_2s": "",
             "disc_threshold": "10",                    # |Disc%| > 10% para highlight
             # T4 (Ola 2): mostrar en Tabla 2 las razones isotópicas MEDIDAS de
             # Tabla 1 (cols 2-8: 7/6, 7/35, 6/38 ±2se, Rho). Solo VISTA — el
             # export §36 las incluye siempre. Default OFF (vista clásica).
             "show_measured_ratios": False,
+            # N10 (2026-12-31, pedido de Víctor): decimales de TODAS las edades
+            # (tablas, leyendas, Results, export). "auto" = lo de siempre;
+            # "0".."3" = fijos. Sólo presentación: nada se calcula con esto.
+            "age_decimals": "auto",
+            # R9 (2027-01-01): de qué tipo son los errores de Tabla 1.
+            "err_type_upb": _ERR_DEFAULT,
+            "err_type_out": _ERR_DEFAULT,      # cómo se ESCRIBEN (_err_out)
+            "err_type_trace": _ERR_DEFAULT,
+            "err_type_hf": _ERR_DEFAULT,
 
             "concordance_criterion": CONCORDANCE_CRITERION_DISCORDANCE,  # Paquete 10.1c: Disc% clásico por defecto (P es opción avanzada)
             "compute_reliability": False,              # Paquete 10.1b — eje de precisión (toggle)
@@ -26813,6 +28096,13 @@ class MainWindow(QMainWindow):
                     self._kde_diagram_combo.setCurrentIndex(0)
                 except Exception:
                     pass
+            # (2026-12-22: …ni el side-by-side de la Concordia.)
+            if key == "concordia" and p5.get("concordia_sbs_on"):
+                p5["concordia_sbs_on"] = False
+                try:
+                    self._concordia_space_combo.setCurrentIndex(0)
+                except Exception:
+                    pass
             try:
                 self._refresh_panel5_sample_combos()
             except Exception:
@@ -26995,6 +28285,11 @@ class MainWindow(QMainWindow):
             if key == "kde" and _kde_diagram_of(p5cfg) in ("stacked",
                                                           "matrix"):
                 _sw.append(("kde_diagram", "kde"))
+            # 2026-12-22: ídem la Concordia. Con la pestaña en "Side-by-side
+            # Wetherill", un panel de UNA muestra salía con el side-by-side
+            # entero (el modo y la muestra se cambiaban, el diagrama no).
+            if key == "concordia" and p5cfg.get("concordia_sbs_on"):
+                _sw.append(("concordia_sbs_on", False))
             for k, v in _sw:
                 cfg_saved[k] = p5cfg.get(k, _MISSING)
                 p5cfg[k] = v
@@ -27008,6 +28303,7 @@ class MainWindow(QMainWindow):
             _vreg = _versions(p5cfg, _vkind, create=True)
             if _version_item(_vreg, version) is not None:
                 _sw = ([("concordia_sbs_on", True),
+                        ("concordia_tw_stack", False),
                         ("concordia_space", "wetherill")]
                        if _vkind == "sbs" else [("kde_diagram", "stacked")])
                 for k, v in _sw:
@@ -27993,6 +29289,15 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.StandardButton.Ok:
             return
 
+        self._remove_project_now(name)
+
+    def _discard_empty_project(self, name):
+        """R5: retira el proyecto que Import creó si al final no entró nada."""
+        if name in self.projects:
+            self._remove_project_now(name)
+
+    def _remove_project_now(self, name):
+        """Saca `name` de la sesión, sin preguntar (ver `_delete_project`)."""
         # Eliminar del modelo y del combo
         del self.projects[name]
         self.current_project = None
@@ -28155,7 +29460,7 @@ class MainWindow(QMainWindow):
         hint = QLabel(
             "Sample metadata. All fields are optional and accept any text "
             "format. The <b>lithology</b> appears next to the sample name in "
-            "Panel 1 and in both data tables; the rest is consulted here."
+            "Projects & Samples and in both data tables; the rest is consulted here."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -28724,11 +30029,6 @@ class MainWindow(QMainWindow):
         _t2sb = self.calc_table.verticalScrollBar()
         _t2sb.valueChanged.connect(lambda *_: self._t2_materialize_visible())
         _t2sb.rangeChanged.connect(lambda *_: self._t2_materialize_visible())
-        # §(1) resaltado del ID pineado: header vertical que puede pintar la
-        # sección de la fila activa en amarillo (el setBackground por-ítem no se
-        # ve bajo el QSS del tema — ver _PinIdHeader).
-        self.calc_table.setVerticalHeader(
-            _PinIdHeader(Qt.Orientation.Vertical, self.calc_table))
         self.calc_table.setColumnCount(len(TABLE2_BASE_COLUMNS))
         self.calc_table.setRowCount(0)
         self.calc_table.setHorizontalHeaderLabels(
@@ -28771,8 +30071,9 @@ class MainWindow(QMainWindow):
         self._p5_icon_btn(self._pin_id_t2_chk, "pin", label="Pin ID")
         self._pin_id_t2_chk.setCheckable(True)
         self._pin_id_t2_chk.setToolTip(
-            "Pin ID — keep the Analysis ID in the row header so it stays "
-            "visible when you scroll the table sideways.")
+            "Pin ID — freeze the first two columns (round checkbox and "
+            "Analysis ID) so they stay in place when you scroll the table "
+            "sideways.")
         self._pin_id_t2_chk.toggled.connect(self._on_pin_id_t2_toggled)
         # Vive en la esquina superior izquierda de la tabla, no en la barra.
         self._pin_corner_t2 = _PinCorner(self.calc_table, self._pin_id_t2_chk)
@@ -28941,7 +30242,7 @@ class MainWindow(QMainWindow):
         plot_btn = QPushButton("📊  Plot it!")
         plot_btn.setObjectName("actionBtn")
         plot_btn.setToolTip("Generate the REE spider diagram from the latest "
-                            "Panel 4 calculation")
+                            "calculation (Table 2)")
         plot_btn.clicked.connect(self._update_multielem_plot)
         action_bar.addWidget(plot_btn)
         settings_btn = QPushButton("⚙  Settings")
@@ -29033,7 +30334,7 @@ class MainWindow(QMainWindow):
         if not sample:
             self.statusBar().showMessage(
                 "Multi-element: no active sample to plot. Activate a sample in "
-                "Panel 1.", 5000)
+                "Projects & Samples.", 5000)
             return
         self._build_multielem_plot(samples_filter={sample})
 
@@ -29465,6 +30766,9 @@ class MainWindow(QMainWindow):
                         marker=(_g["marker"] if show_nodes else None),
                         markersize=6, label=_lab))
 
+        legend_handles = self._ramp_set_handles(
+            _srcfg, _sr_bars, [h.get_label() for h in legend_handles]
+        ) + list(legend_handles)
         if n_grains == 0:
             ax.text(0.5, 0.5, "No REE data to plot", transform=ax.transAxes,
                     ha="center", va="center", fontsize=11, color="#c87a7a",
@@ -29794,7 +31098,7 @@ class MainWindow(QMainWindow):
         _p4_norm_lbl = dict((r[0], r[1]) for r in REE_NORM_REFS).get(
             _p4_norm, "Sun & McDonough (1989)")
         _norm_info = QLabel(
-            f"Normalization: {_p4_norm_lbl}  (change in Trace ▸ Calculations)")
+            f"Normalization: {_p4_norm_lbl}  (change in Trace ▸ REE normalization)")
         _norm_info.setStyleSheet(
             "color: #6E6E73; font-size: 11px; "
             "background:transparent;")
@@ -29861,6 +31165,8 @@ class MainWindow(QMainWindow):
         _set_btn.clicked.connect(lambda: self.manage_sets())
         _set_row.addWidget(_set_lbl, 1); _set_row.addWidget(_set_btn)
         _set_l.addLayout(_set_row)
+        _setleg, _setleg_read = self._set_legend_check(cfg, "me_set_legend")
+        _set_l.addWidget(_setleg)
         # Variable → rampa continua o clases (misma variable para los dos).
         _var_box, _var_l = _indent()
         _ramp_box, _ramp_read = self._build_ramp_section(
@@ -30115,6 +31421,7 @@ class MainWindow(QMainWindow):
                                                5: "set_ramp",
                                                6: "sample_ramp"}[_cid]
             cfg["me_set_ramp"] = _sr_read()
+            cfg["me_set_legend"] = _setleg_read()
             cfg["me_sample_ramp"] = _smr_read()
             cfg["me_single_color"] = _one_read()
             if _smp_w is not None:
@@ -30402,7 +31709,7 @@ class MainWindow(QMainWindow):
         plot_btn = QPushButton("📊  Plot it!")
         plot_btn.setObjectName("actionBtn")
         plot_btn.setToolTip(
-            "Generate the Hf isotope diagram from the latest Panel 4 calculation"
+            "Generate the Hf isotope diagram from the latest calculation (Table 2)"
         )
         # §31 Fase 2: el estilo primario vive en el QSS global (#actionBtn).
         plot_btn.clicked.connect(self._update_hf_plot)
@@ -30731,13 +32038,13 @@ class MainWindow(QMainWindow):
         if not sample_name:
             self.statusBar().showMessage(
                 "Hf isotopes: no active sample to plot. Activate a sample in "
-                "Panel 1.", 5000,
+                "Projects & Samples.", 5000,
             )
             return
         self._build_hf_plot(samples_filter={sample_name},
                             title_suffix=sample_name)
 
-    def _hf_legend_merged(self, ax, merge):
+    def _hf_legend_merged(self, ax, merge, extra=()):
         """Leyenda de Hf con FUSIÓN de la clave de grupo (pedido de Guillermo
         2026-07-11). Con "Group mean" + "Show mean info in the legend box", la
         agrupación de la media puede coincidir con la identidad de las series
@@ -30750,6 +32057,9 @@ class MainWindow(QMainWindow):
         Robusto: solo las hlines de media contienen " — " en su label; los
         reservorios/excluidos/anillo Halpin no, así que quedan intactos."""
         _h, _l = ax.get_legend_handles_labels()
+        if extra:                       # los sets con rampa (2026-12-31)
+            _h = list(extra) + list(_h)
+            _l = [e.get_label() for e in extra] + list(_l)
         if not merge:
             ax.legend(_h, _l, fontsize=8, loc="best", framealpha=0.85)
             return
@@ -30968,7 +32278,7 @@ class MainWindow(QMainWindow):
             ax.text(
                 0.5, 0.5,
                 "No εHf(t) data to plot.\n"
-                "(turn Hf on in Hf ▸ Input)",
+                "(enter the Hf isotope ratios in Table 1)",
                 transform=ax.transAxes, ha="center", va="center",
                 fontsize=11, color="#c87a7a", style="italic",
             )
@@ -31312,7 +32622,9 @@ class MainWindow(QMainWindow):
                 xl, xr = xl - span, xr + span
             mean, band, color = mb["mean"], mb["band"], mb["color"]
             n_txt = f"n={mb['n_used']}/{mb['n_total']}"   # siempre fracción
-            _info = f"εHf(t)={mean:.1f}±{band:.1f} ({n_txt})"
+            _info = "εHf(t)=" + self._pm_txt(
+                mean, band, "{:.1f}".format, "{:.1f}".format, unit="",
+                pct=False, sep="±") + f" ({n_txt})"
             # La media va a la leyenda (con la clave del grupo) o sobre el
             # gráfico; nunca a las dos a la vez.
             _hl_label = (f"{mb['label']} — {_info}"
@@ -31328,7 +32640,9 @@ class MainWindow(QMainWindow):
                         bbox=dict(boxstyle="round,pad=0.15", facecolor="white",
                                   edgecolor="none", alpha=0.7))
 
-        self._hf_legend_merged(ax, show_group_mean and mean_label_place == "legend")
+        self._hf_legend_merged(
+            ax, show_group_mean and mean_label_place == "legend",
+            self._ramp_set_handles(_rcfg, _sr_bars) if _sr_bars else ())
 
         # §30: overrides estéticos del usuario (al final, sobre lo dibujado).
         # Si cambia xlim, el callback de límites re-coloca los rótulos de
@@ -31351,7 +32665,7 @@ class MainWindow(QMainWindow):
         _msg = f"Hf isotopes: {n_plotted} analyses plotted"
         if n_excluded:
             _where = "shown grey" if show_excluded else "hidden"
-            _msg += f" · {n_excluded} excluded (set in Panel 4, {_where})"
+            _msg += f" · {n_excluded} excluded ({_where})"
         if n_skipped:
             _msg += f" · {n_skipped} without εHf(t)/age"
         if show_group_mean and mean_bands:
@@ -31532,7 +32846,7 @@ class MainWindow(QMainWindow):
             ax.text(
                 0.5, 0.5,
                 "No (¹⁷⁶Hf/¹⁷⁷Hf)ₜ data to plot.\n"
-                "(turn Hf on in Hf ▸ Input)",
+                "(enter the Hf isotope ratios in Table 1)",
                 transform=ax.transAxes, ha="center", va="center",
                 fontsize=11, color="#c87a7a", style="italic",
             )
@@ -31810,7 +33124,9 @@ class MainWindow(QMainWindow):
                 xl, xr = xl - span, xr + span
             mean, band, color = mb["mean"], mb["band"], mb["color"]
             n_txt = f"n={mb['n_used']}/{mb['n_total']}"
-            _info = f"{mean:.6f}±{band:.6f} ({n_txt})"
+            _info = self._pm_txt(
+                mean, band, "{:.6f}".format, "{:.6f}".format, unit="",
+                pct=False, sep="±") + f" ({n_txt})"
             _hl_label = (f"{mb['label']} — {_info}"
                          if mean_label_place == "legend" else "_nolegend_")
             ax.hlines(mean, xl, xr, color=color, linewidth=1.4, zorder=5,
@@ -31824,7 +33140,9 @@ class MainWindow(QMainWindow):
                         bbox=dict(boxstyle="round,pad=0.15", facecolor="white",
                                   edgecolor="none", alpha=0.7))
 
-        self._hf_legend_merged(ax, show_group_mean and mean_label_place == "legend")
+        self._hf_legend_merged(
+            ax, show_group_mean and mean_label_place == "legend",
+            self._ramp_set_handles(_rcfg, _sr_bars) if _sr_bars else ())
 
         # §30: overrides estéticos (espejo del εHf plot).
         self._apply_axes_style(ax, self._p5_style("hf_style"), style_key="hf_style")
@@ -31846,7 +33164,7 @@ class MainWindow(QMainWindow):
                 "[(¹⁷⁶Hf/¹⁷⁷Hf)ₜ vs age]")
         if n_excluded:
             _where = "shown grey" if show_excluded else "hidden"
-            _msg += f" · {n_excluded} excluded (set in Panel 4, {_where})"
+            _msg += f" · {n_excluded} excluded ({_where})"
         if n_skipped:
             _msg += f" · {n_skipped} without ratio/age"
         if show_group_mean and mean_bands:
@@ -31953,7 +33271,7 @@ class MainWindow(QMainWindow):
             ax.text(
                 0.5, 0.5,
                 f"No {kind_label} data to plot.\n"
-                "(turn Hf on in Hf ▸ Input)",
+                "(enter the Hf isotope ratios in Table 1)",
                 transform=ax.transAxes, ha="center", va="center",
                 fontsize=11, color="#c87a7a", style="italic",
             )
@@ -32027,7 +33345,7 @@ class MainWindow(QMainWindow):
         _msg = f"Hf model ages: {n_plotted} analyses [{kind_label}]"
         if n_excluded:
             _where = "shown grey" if show_excluded else "hidden"
-            _msg += f" · {n_excluded} excluded (set in Panel 4, {_where})"
+            _msg += f" · {n_excluded} excluded ({_where})"
         if n_skipped:
             _msg += f" · {n_skipped} without {kind_label}"
         self.statusBar().showMessage(_msg + ".", 6000)
@@ -32192,7 +33510,7 @@ class MainWindow(QMainWindow):
         if not present:
             ax.text(0.5, 0.5,
                     f"No {kind_label} model ages to plot.\n"
-                    "(turn Hf on in Hf ▸ Input)",
+                    "(enter the Hf isotope ratios in Table 1)",
                     transform=ax.transAxes, ha="center", va="center",
                     fontsize=11, color="#c87a7a", style="italic")
             self._hf_canvas.draw_idle()
@@ -32343,7 +33661,8 @@ class MainWindow(QMainWindow):
                 if n == 0:
                     labels.append(f"{name}\nn = {n}/{total}")
                     continue
-                vline = (f"{m:.0f} ± {sigma_2pop:.0f} Ma"
+                vline = (self._pm_txt(m, sigma_2pop, "{:.0f}".format,
+                                      "{:.0f}".format)
                          if sigma_2pop is not None else f"{m:.0f} Ma")
                 nline = f"n = {n}/{total}" if total > n else f"n = {n}"
                 labels.append(f"{name}\n{vline}\n{nline}")
@@ -32426,7 +33745,7 @@ class MainWindow(QMainWindow):
         plot_btn = QPushButton("📊  Plot it!")
         plot_btn.setObjectName("actionBtn")
         plot_btn.setToolTip("Generate the age distribution from the latest "
-                            "Panel 4 calculation")
+                            "calculation (Table 2)")
         # §31 Fase 2: el estilo primario vive en el QSS global (#actionBtn).
         plot_btn.clicked.connect(self._update_kde_plot)
         action_bar.addWidget(plot_btn)
@@ -32614,6 +33933,8 @@ class MainWindow(QMainWindow):
         # apachurrada) y el eje Y acotado a su banda de −2 a +2 (en la curva
         # salía corrido hacia abajo, por debajo del eje X).
         self._reset_axes_geometry(self._kde_ax)
+        self._kde_ax._zirclock_right_in = 0.0        # R7
+        self._kde_ax._zirclock_dens_axis = None
         # Paso 9: lo que el Stacked deja colgado del eje compartido (sus
         # límites de fila para el hover y la huella de sus grupos para el 🔒)
         # no debe valerle a los otros tres diagramas.
@@ -32664,7 +33985,7 @@ class MainWindow(QMainWindow):
         if not sample_name:
             self.statusBar().showMessage(
                 "Age distribution: no active sample to plot. Activate a sample "
-                "in Panel 1.", 5000)
+                "in Projects & Samples.", 5000)
             return
         self._build_kde_plot(samples_filter={sample_name},
                              title_suffix=sample_name)
@@ -32710,6 +34031,87 @@ class MainWindow(QMainWindow):
         k = np.exp(-0.5 * z * z) / (s[None, :] * np.sqrt(2.0 * np.pi))
         k = np.nan_to_num(k)
         return k.sum(axis=1) / a.size
+
+    # ── Eje de edad LOGARÍTMICO (2026-12-30, punto 3 de Guillermo) ──────────
+    # Estirar el eje a una curva calculada en Ma mentiría: con un ancho de
+    # banda fijo (p. ej. 30 Ma) los granos de 10 Ma se vuelven una joroba
+    # enorme y los de 2000 Ma, agujas, y el área deja de ser proporcional al
+    # número de granos. Así que TODO se calcula sobre ln(edad): ancho de banda
+    # y de barra RELATIVOS (en % de la edad) e iguales a lo largo del eje. El
+    # valor de la curva sigue siendo "análisis por barra".
+    _KDE_LOG_BW_PCT = 10.0
+    _KDE_LOG_BIN_PCT = 10.0
+
+    def _kde_scale_cfg(self, cfg):
+        """(log, bw manual, ancho de barra) — en Ma, o en unidades de ln(edad)
+        si el eje es logarítmico."""
+        import math
+
+        def _num(key, dflt):
+            try:
+                v = float(cfg.get(key, dflt))
+            except (TypeError, ValueError):
+                return dflt
+            return v if v > 0 else dflt
+        if cfg.get("kde_log_x"):
+            return (True,
+                    math.log1p(_num("kde_bandwidth_pct",
+                                    self._KDE_LOG_BW_PCT) / 100.0),
+                    math.log1p(_num("kde_bin_width_pct",
+                                    self._KDE_LOG_BIN_PCT) / 100.0))
+        return False, _num("kde_bandwidth", 30.0), _num("kde_bin_width", 50.0)
+
+    def _kde_auto_bw(self, ages, log):
+        """Silverman sobre la edad o, con eje log, sobre ln(edad)."""
+        import numpy as np
+        if not log:
+            return self._silverman_bandwidth(ages)
+        bw = self._silverman_bandwidth(np.log(ages))
+        return bw if bw != 30.0 else 0.1     # 30 = "sin dispersión", en Ma
+
+    def _kde_grid(self, ages, bw, min_pad, log):
+        """La rejilla de edades (siempre en Ma) que cubre el eje X."""
+        import math
+        import numpy as np
+        lo, hi = min(ages), max(ages)
+        if log:
+            lo, hi = math.log(lo), math.log(hi)
+        pad = max((hi - lo) * 0.05, 3.0 * bw, min_pad)
+        if log:
+            return np.exp(np.linspace(lo - pad, hi + pad, 512))
+        return np.linspace(max(0.0, lo - pad), hi + pad, 512)
+
+    def _kde_density(self, ages, grid, bw, log):
+        """Densidad por Ma o, con eje log, por unidad de ln(edad)."""
+        import numpy as np
+        if log:
+            return self._compute_kde_curve(np.log(ages), np.log(grid), bw)
+        return self._compute_kde_curve(ages, grid, bw)
+
+    @staticmethod
+    def _kde_log_ticks(ax):
+        """Numeración 10 · 20 · 50 · 100… (en Ma, sin potencias); si el eje
+        abarca poco, números redondos seguidos."""
+        from matplotlib.ticker import (FixedLocator, FuncFormatter,
+                                       MaxNLocator, NullFormatter)
+        import math
+        if ax.get_xscale() != "log":
+            return
+
+        class _Ages(MaxNLocator):
+            def tick_values(self, lo, hi):
+                lo, hi = sorted((max(lo, 1e-9), max(hi, 1e-9)))
+                if hi / lo < 4.0:
+                    return super().tick_values(lo, hi)
+                subs = (1, 2, 5) if hi / lo < 2000.0 else (1,)
+                return [m * 10.0 ** e for e in range(
+                    math.floor(math.log10(lo)), math.ceil(math.log10(hi)) + 1)
+                    for m in subs]
+        ax.xaxis.set_major_locator(_Ages(nbins=7, steps=[1, 2, 2.5, 5, 10]))
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:g}"))
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.xaxis.set_minor_locator(FixedLocator(
+            [m * 10.0 ** e for e in range(-3, 5) for m in range(1, 10)]))
 
     # 2026-09-25 (pedido de Guillermo): "Detect peaks" fija la REGLA; la
     # marca ▼ y el rótulo (edad + n) se encienden por separado, y las bandas
@@ -32816,8 +34218,8 @@ class MainWindow(QMainWindow):
         od = bool(res.get("overdispersed"))
         b = float((res.get("sigma_ext_2se") if od
                    else res.get("sigma_int_2se")) or 0.0)
-        dec = 1 if b < 2.0 else 0
-        txt = f"MDA = {m:.{dec}f} ± {b:.{dec}f} Ma (n={res.get('n')}"
+        txt = (f"MDA = {self._age_pm(m, b, 1 if b < 2.0 else 0)} "
+               f"(n={res.get('n')}")
         mswd = res.get("mswd")
         if isinstance(mswd, (int, float)):
             txt += f", MSWD {mswd:.2f}" + ("*" if od else "")
@@ -32938,6 +34340,56 @@ class MainWindow(QMainWindow):
         im.set_clip_path(poly)
         return im
 
+    _KDE_DENS_IN = 0.62       # sitio del eje de la densidad, a la derecha (in)
+
+    def _kde_density_axis(self, ax, factor):
+        """Eje derecho de las curvas KDE/PDP: densidad de probabilidad =
+        altura en el eje izquierdo / `factor`. Toma letra, tamaño y color de
+        los del eje izquierdo (ya con el Style del usuario)."""
+        sec = ax.secondary_yaxis("right", functions=(
+            lambda y, f=factor: y / f, lambda d, f=factor: d * f))
+        lab = ax.yaxis.label
+        sec.set_ylabel("Probability density (curves)")
+        sec.yaxis.label.set_fontproperties(lab.get_fontproperties())
+        sec.yaxis.label.set_color(lab.get_color())
+        tks = ax.yaxis.get_ticklabels()
+        if tks:
+            sec.tick_params(axis="y", labelsize=tks[0].get_fontsize())
+        sp, left = sec.spines["right"], ax.spines["left"]
+        sp.set_color(left.get_edgecolor())
+        sp.set_linewidth(left.get_linewidth())
+        # La densidad es ≥ 0: bajo el cero sólo está la franja de los puntos.
+        from matplotlib.ticker import FuncFormatter, MaxNLocator
+        sec.yaxis.set_major_locator(MaxNLocator(nbins=6))
+        sec.yaxis.set_major_formatter(FuncFormatter(
+            lambda v, _p: "" if v < 0 else f"{v:.3g}"))
+        fam = tks[0].get_fontfamily() if tks else None
+        if fam:
+            for t in sec.yaxis.get_ticklabels():
+                t.set_fontfamily(fam)
+        ax._zirclock_dens_axis = sec
+
+    def _kde_sync_y_unit(self, unit, area_f):
+        """Sin histograma el eje Y está en densidad; con él, en análisis. Lo
+        que la vista guarde en unidades de Y (rango, 🔒, rótulos de pico
+        arrastrados) se convierte al cambiar, o dejaría la curva aplastada o
+        fuera. La vista recuerda en qué unidad está; sin marca = análisis."""
+        vs = self._p5_view_state("kde_style", create=(unit != "count"))
+        if not vs and unit == "count":
+            return
+        if vs.get("y_unit", "count") == unit:
+            return
+        f = 1.0 / area_f if unit == "density" else area_f
+        for k in ("ymin", "ymax", "ytick_step"):
+            if isinstance(vs.get(k), (int, float)):
+                vs[k] = float(f"{vs[k] * f:.6g}")
+        if vs.get("ylim"):
+            vs["ylim"] = [float(v) * f for v in vs["ylim"]]
+        for k, p in (vs.get("label_pos") or {}).items():
+            if k.startswith("peak_") and len(p) == 2:
+                vs["label_pos"][k] = [p[0], float(p[1]) * f]
+        vs["y_unit"] = unit
+
     def _build_kde_plot(self, samples_filter=None, title_suffix=None):
         """
         Dibuja la distribución de edades en self._kde_ax desde calc_results.
@@ -32963,13 +34415,9 @@ class MainWindow(QMainWindow):
         show_hist = bool(cfg.get("kde_show_hist", True))
         show_pdp = bool(cfg.get("kde_show_pdp", False))
         bw_auto = bool(cfg.get("kde_bw_auto", True))
-        bw_manual = float(cfg.get("kde_bandwidth", 30.0))
-        try:
-            bin_width = float(cfg.get("kde_bin_width", 50.0))
-        except (TypeError, ValueError):
-            bin_width = 50.0
-        if bin_width <= 0:
-            bin_width = 50.0
+        log_x, bw_manual, bin_width = self._kde_scale_cfg(cfg)
+        if log_x:
+            ax.set_xscale("log")
         show_excluded = bool(cfg.get("kde_show_excluded", False))
         show_rug = bool(cfg.get("kde_show_rug", True))
         show_labels = bool(cfg.get("kde_show_labels", True))
@@ -33024,7 +34472,7 @@ class MainWindow(QMainWindow):
         if n_used == 0 and not excl_ages:
             ax.text(0.5, 0.5,
                     "No ages to plot.\n"
-                    "(choose a valid age system in Calculations ▸ U-Pb)",
+                    "(choose another age in Settings ▸ Age)",
                     transform=ax.transAxes, ha="center", va="center",
                     fontsize=11, color="#c87a7a", style="italic")
             self._kde_canvas.draw_idle()
@@ -33068,20 +34516,24 @@ class MainWindow(QMainWindow):
 
         shown = list(all_ages) + list(excl_ages)
         amin, amax = min(shown), max(shown)
-        bw = self._silverman_bandwidth(all_ages) if bw_auto else bw_manual
+        bw = (self._kde_auto_bw(all_ages, log_x) if bw_auto and all_ages
+              else bw_manual)
         if bw <= 0:
-            bw = 30.0
-        pad = max((amax - amin) * 0.05, 3.0 * bw, bin_width)
-        grid_lo = max(0.0, amin - pad)
-        grid_hi = amax + pad
-        grid = np.linspace(grid_lo, grid_hi, 512)
+            bw = bw_manual
+        grid = self._kde_grid(shown, bw, bin_width, log_x)
+        grid_lo, grid_hi = float(grid[0]), float(grid[-1])
 
         # ── Histograma: agrupado según Color by (fallback "single" con rampa) ─
+        _hist_top = 0.0
         if show_hist:
-            e0 = math.floor(amin / bin_width) * bin_width
-            e1 = math.ceil(amax / bin_width) * bin_width
+            _b0, _b1 = ((math.log(amin), math.log(amax)) if log_x
+                        else (amin, amax))
+            e0 = math.floor(_b0 / bin_width) * bin_width
+            e1 = math.ceil(_b1 / bin_width) * bin_width
             nb = max(1, int(round((e1 - e0) / bin_width)))
             edges = [e0 + i * bin_width for i in range(nb + 1)]
+            if log_x:
+                edges = [math.exp(e) for e in edges]
             if _kcb_hist == "sample":
                 _samp_order = [s["name"] for s in
                               self.projects[self.current_project]["samples"]
@@ -33134,14 +34586,43 @@ class MainWindow(QMainWindow):
                 colors.append("#9aa6b2")
                 labels.append("excluded")
             if hdata:
-                ax.hist(hdata, bins=edges, stacked=True, color=colors,
-                        label=labels, edgecolor="#1a2a3a", linewidth=0.4)
+                _hcounts = ax.hist(
+                    hdata, bins=edges, stacked=True, color=colors,
+                    label=labels, edgecolor="#1a2a3a", linewidth=0.4)[0]
+                _hist_top = float(np.max(_hcounts))
 
-        # ── KDE agregado (curva), escalado a conteos (n·bin_width) ───────────
-        # Se computa si hay que dibujarlo O detectar picos sobre él (KDE-3).
-        kde = None
+        # ── Curvas: densidad de probabilidad, con SU eje (R7, 2027-01-01) ────
+        # Antes iban sobre "Number of analyses" multiplicadas por n·(ancho de
+        # barra): con 15 granos de 30 ± 0.5 Ma y barras de 50 Ma, el pico
+        # marcaba 1015 "análisis". Ahora: con histograma, la curva conserva
+        # esa escala (misma área que las barras) mientras quepa en él, y si
+        # lo rebasa se ajusta a la barra más alta; su eje, a la derecha, dice
+        # la densidad. Sin histograma, el eje izquierdo ES la densidad.
+        kde = pdp = None
         if (show_kde or show_peaks) and n > 0:
-            kde = self._compute_kde_curve(all_ages, grid, bw) * n * bin_width
+            kde = self._kde_density(all_ages, grid, bw, log_x)
+        if show_pdp and pdp_ages:
+            if log_x:            # σ relativa: la de ln(edad)
+                pdp = self._compute_pdp_curve(
+                    np.log(pdp_ages),
+                    [s / a for s, a in zip(pdp_sig1, pdp_ages)], np.log(grid))
+            else:
+                pdp = self._compute_pdp_curve(pdp_ages, pdp_sig1, grid)
+        _area_f = float(max(n, 1)) * bin_width
+        _curves_on = (show_kde and kde is not None) or pdp is not None
+        _dmax = max([float(np.max(c)) for c in
+                     ((kde if show_kde else None), pdp) if c is not None],
+                    default=0.0)
+        _yunit = "count"
+        _yf = _area_f                 # densidad → unidades del eje izquierdo
+        if not (show_hist and _hist_top > 0) and _curves_on:
+            _yunit, _yf = "density", 1.0
+            ax.set_ylabel("Probability density", fontsize=11)
+        elif _curves_on and _dmax * _area_f > _hist_top:
+            _yf = _hist_top / _dmax
+        self._kde_sync_y_unit(_yunit, _area_f)
+        if kde is not None:
+            kde = kde * _yf
             if show_kde:
                 # 2026-09-25: color/grosor editables + relleno plano opcional
                 # (debajo de las barras del histograma, que se leen encima).
@@ -33163,9 +34644,8 @@ class MainWindow(QMainWindow):
                         label="KDE")
 
         # ── PDP opcional (ponderado por σ individual) ────────────────────────
-        if show_pdp and pdp_ages:
-            pdp = (self._compute_pdp_curve(pdp_ages, pdp_sig1, grid)
-                   * len(pdp_ages) * bin_width)
+        if pdp is not None:
+            pdp = pdp * _yf
             ax.plot(grid, pdp, color="#a0682a", linewidth=1.4, linestyle="--",
                     zorder=4, label="PDP")
 
@@ -33318,7 +34798,7 @@ class MainWindow(QMainWindow):
                 # guardada y añade la línea guía si se aleja.
                 # Sin recuadro blanco (tapaba la curva): halo fino, como en
                 # Stacked; el bbox invisible es donde pinta el hover (§80).
-                _pk = ax.annotate(f"{t:.0f} Ma\n(n={kk})", xy=(t, yv),
+                _pk = ax.annotate(f"{t:.{self._age_dec(0)}f} Ma\n(n={kk})", xy=(t, yv),
                                   xytext=(t, yv + _peak_dy), textcoords="data",
                                   ha="center", va="bottom", fontsize=7,
                                   color="#7b241c", fontweight="bold", zorder=8,
@@ -33369,16 +34849,35 @@ class MainWindow(QMainWindow):
         # Clave(s) de muestra como TÍTULO de la leyenda → un SOLO recuadro, tanto
         # en per-sample (1 línea) como en combinado (lista de muestras). Evita los
         # dos recuadros separados que aparecían con muchas muestras.
+        _dsh = (self._kde_dots_set_handles(
+                    cfg, _kcb, _krcfg, [r["set"] for r in records],
+                    ax.get_legend_handles_labels()[1]) if show_rug else [])
+        _dkw = ({"handles": list(ax.get_legend_handles_labels()[0]) + _dsh}
+                if _dsh else {})
         leg = ax.legend(fontsize=8, loc="upper right", framealpha=0.85,
-                        title=("\n".join(label_lines) if label_lines else None))
+                        title=("\n".join(label_lines) if label_lines else None),
+                        **_dkw)
         _t = leg.get_title() if leg else None
         if _t is not None and _t.get_text():
             _t.set_fontsize(8)
             _t.set_fontweight("bold")
             _t.set_color("#14304f")
 
+        # R7: el sitio del eje de la densidad se aparta ANTES del estilo (que
+        # coloca la leyenda) y de la barra de color.
+        _sec_on = (_curves_on and _yunit == "count"
+                   and bool(cfg.get("kde_curve_axis", True)))
+        if _sec_on:
+            ax._zirclock_right_in = self._KDE_DENS_IN
+            _W = float(self._kde_figure.get_size_inches()[0]) or 1.0
+            self._kde_figure.subplots_adjust(right=max(
+                0.40, self._kde_figure.subplotpars.right
+                - self._KDE_DENS_IN / _W))
         # §30: overrides estéticos del usuario (al final, sobre lo dibujado).
         self._apply_axes_style(ax, self._p5_style("kde_style"), style_key="kde_style")
+        self._kde_log_ticks(ax)
+        if _sec_on:
+            self._kde_density_axis(ax, _yf)
         # Ola 15: barra de color de la rampa — solo el RUG la usa (el
         # histograma cayó a "single"), así que se dibuja tras el estilo como
         # en las demás pestañas.
@@ -33393,7 +34892,8 @@ class MainWindow(QMainWindow):
         self._kde_canvas.draw_idle()
         n_total = n_used + n_excluded
         n_str = f"{n_used}/{n_total}" if n_excluded else f"{n_used}"
-        bw_txt = ("auto " if bw_auto else "") + f"bw={bw:.0f} Ma"
+        bw_txt = ("auto " if bw_auto else "") + (
+            f"bw={100 * math.expm1(bw):.1f} %" if log_x else f"bw={bw:.0f} Ma")
         _msg = f"Age distribution [{age_lbl}]: n={n_str} · {bw_txt}"
         if n_excluded:
             _where = "shown grey" if show_excluded else "hidden"
@@ -33416,12 +34916,11 @@ class MainWindow(QMainWindow):
     # círculo de verdad en pantalla; los ticks de X muestran la precisión real.
     _RADIAL_MIX_COLOR = "#7a3b8f"
 
-    @staticmethod
-    def _fmt_radial_pm(t, e):
-        """'t ± e' con los decimales que pide el ERROR (un "6 ± 0 Ma" no
+    def _fmt_radial_pm(self, t, e, level=False):
+        """'t ± e Ma' con los decimales que pide el ERROR (un "6 ± 0 Ma" no
         dice nada): e ≥ 1 → enteros; e < 1 → 1 decimal; e < 0.1 → 2."""
         dec = 0 if e >= 1 else (1 if e >= 0.1 else 2)
-        return f"{t:.{dec}f} ± {e:.{dec}f}"
+        return self._age_pm(t, e, dec, level)
 
     def _build_kde_radial_plot(self):
         import math
@@ -33631,7 +35130,7 @@ class MainWindow(QMainWindow):
         # una sola línea, el ajuste al ancho del gráfico (con la proporción
         # 1:1 el eje es angosto) la partía palabra por palabra.
         ax.plot([], [], color="#334155", lw=1.2,
-                label=f"Central age {self._fmt_radial_pm(t_c, e2)} Ma (2σ)\n"
+                label=f"Central age {self._fmt_radial_pm(t_c, e2, True)}\n"
                       f"{disp_txt}, n\xa0=\xa0{len(recs)}")
 
         def _radius(zv, color, ls, label, lw=1.4):
@@ -33656,7 +35155,7 @@ class MainWindow(QMainWindow):
                     ej = 2.0 * (tj * sj if log else sj)
                     _radius(mj, self._RADIAL_MIX_COLOR, (0, (4, 2)),
                             f"Component {j + 1}: "
-                            f"{self._fmt_radial_pm(tj, ej)} Ma "
+                            f"{self._fmt_radial_pm(tj, ej)} "
                             f"({100 * pj:.0f} %)")
         # MDA (YC2σ, §112) como un radio.
         mda = None
@@ -33704,8 +35203,14 @@ class MainWindow(QMainWindow):
         # Leyenda FUERA del área, a la derecha: el aspecto 1:1 deja ese hueco
         # libre, y dentro tapaba datos (se puede mover o recolocar en Style ▸
         # Legend, como en las demás pestañas).
+        _dsh = (self._kde_dots_set_handles(
+                    cfg, _kcb, _krcfg, [r["set"] for r in recs],
+                    ax.get_legend_handles_labels()[1])
+                if _kcb == "set_ramp" else [])
+        _dkw = ({"handles": _dsh + list(ax.get_legend_handles_labels()[0])}
+                if _dsh else {})
         ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.02, 1.0),
-                  framealpha=0.9, borderaxespad=0.0)
+                  framealpha=0.9, borderaxespad=0.0, **_dkw)
 
         # §30: el estilo del usuario, SIN lo que rompería la geometría del
         # radial (rangos, proporción, escala log, rejilla).
@@ -33731,7 +35236,7 @@ class MainWindow(QMainWindow):
                 self._ramp_var_label(_krcfg.get("var")), rcfg=_krcfg)
         self._kde_canvas.draw_idle()
         msg = (f"Radial plot [{age_lbl}, {'log' if log else 'linear'}]: "
-               f"central age {self._fmt_radial_pm(t_c, e2)} Ma (2σ), "
+               f"central age {self._fmt_radial_pm(t_c, e2, True)}, "
                f"{disp_txt}, "
                f"n={len(recs)}")
         if fit is not None:
@@ -33771,17 +35276,13 @@ class MainWindow(QMainWindow):
             self.projects[self.current_project].get("panel5_config") or {},
             "stacked")
         bw_auto = bool(cfg.get("kde_bw_auto", True))
-        bw_manual = float(cfg.get("kde_bandwidth", 30.0))
+        log_x, bw_manual, bin_width = self._kde_scale_cfg(cfg)
+        if log_x:
+            ax.set_xscale("log")
         show_rug = bool(cfg.get("kde_show_rug", True))
         show_labels = bool(cfg.get("kde_show_labels", True))
         show_excluded = bool(cfg.get("kde_show_excluded", False))
         label_side = cfg.get("kde_label_side", "left")
-        try:
-            bin_width = float(cfg.get("kde_bin_width", 50.0))
-        except (TypeError, ValueError):
-            bin_width = 50.0
-        if bin_width <= 0:
-            bin_width = 50.0
         yscale_mode = cfg.get("kde_stack_yscale", "peak")  # "peak" | "shared"
         show_peaks, peak_min_n, peak_sigma, peak_prom = \
             self._read_kde_peak_cfg(cfg)
@@ -33867,14 +35368,11 @@ class MainWindow(QMainWindow):
 
         # Rango global + rejilla compartida (mismo eje X para todas las filas).
         all_ages = [a for _n, rd in rows for (a, _s, _e) in rd]
-        amin, amax = min(all_ages), max(all_ages)
-        bws = {name: (self._silverman_bandwidth([a for (a, _s, _e) in rd])
+        bws = {name: (self._kde_auto_bw([a for (a, _s, _e) in rd], log_x)
                       if bw_auto else bw_manual) for name, rd in rows}
-        bw_max = max(bws.values()) if bws else 30.0
-        pad = max((amax - amin) * 0.05, 3.0 * bw_max)
-        grid_lo = max(0.0, amin - pad)
-        grid_hi = amax + pad
-        grid = np.linspace(grid_lo, grid_hi, 512)
+        bw_max = max(bws.values()) if bws else bw_manual
+        grid = self._kde_grid(all_ages, bw_max, 0.0, log_x)
+        grid_lo, grid_hi = float(grid[0]), float(grid[-1])
 
         # Filas: primera muestra ARRIBA (offset mayor). row_h<1 deja separación
         # entre filas.
@@ -33963,8 +35461,9 @@ class MainWindow(QMainWindow):
         # dibuja más alta; las pequeñas casi planas).
         densities, peak_counts = {}, {}
         for name, rd in rows:
-            bw = bws[name] if bws[name] > 0 else 30.0
-            dens = self._compute_kde_curve([a for (a, _s, _e) in rd], grid, bw)
+            bw = bws[name] if bws[name] > 0 else bw_manual
+            dens = self._kde_density([a for (a, _s, _e) in rd], grid, bw,
+                                     log_x)
             densities[name] = dens
             peak_counts[name] = float(dens.max()) * len(rd) * bin_width
         gmax = max(peak_counts.values()) if peak_counts else 0.0
@@ -34204,8 +35703,8 @@ class MainWindow(QMainWindow):
                     # de la vista de curva; el bbox invisible es donde el
                     # hover pinta su marco (§80).
                     _pk = ax.annotate(
-                        (f"{t:.0f} (n={kk})" if _pk_one_line
-                         else f"{t:.0f}\n(n={kk})"), xy=(t, base + yv),
+                        (f"{t:.{self._age_dec(0)}f} (n={kk})" if _pk_one_line
+                         else f"{t:.{self._age_dec(0)}f}\n(n={kk})"), xy=(t, base + yv),
                         xytext=(t, base + yv + _pk_dy_in / max(_row_in, 1e-6)),
                         textcoords="data", ha="center", va="bottom",
                         fontsize=_pk_fs, color="#7b241c", fontweight="bold",
@@ -34217,14 +35716,18 @@ class MainWindow(QMainWindow):
                     self._register_draggable_label(
                         self._kde_canvas, ax, "kde_style",
                         f"speak_{name}_{t:.0f}", _pk, (t, base + yv))
-            # Eje Y: tick en el PICO de la fila, rotulado con su conteo real
+            # Eje Y: tick en el PICO de la fila, rotulado con su densidad
             # (nº de análisis ≈ density·n·bin_width). La clave + n=usados/total
             # van JUNTAS en la etiqueta flotante (lado elegible), si show_labels.
             ne = n_excl_by_sample[name]
             n_used = len(ages)
             n_str = f"{n_used}/{n_used + ne}" if ne else f"{n_used}"
             yticks.append(base + float(y.max()))
-            ylabels.append(f"{int(round(peak_counts[name]))}")
+            # R7: la densidad en el pico, no un "número de análisis" que
+            # podía pasar de los que tiene la muestra.
+            # Con "shared" las alturas son densidad × n: eso se rotula.
+            _dpk = float(densities[name].max())
+            ylabels.append(f"{_dpk * (len(rd) if shared_f else 1):.2g}")
             # 2026-09-25: la MDA (YC2σ) va DEBAJO de la clave de la fila.
             _key_lines = []
             if show_labels and not _keys_out:
@@ -34274,13 +35777,14 @@ class MainWindow(QMainWindow):
         # Techo: con picos, lo justo para que las etiquetas de la fila de
         # arriba queden DENTRO del área (antes se salían al título).
         ax.set_ylim(-0.15, _bases[0] + row_h + _top_x)
-        # Eje Y: un tick por fila en su PICO, rotulado con el conteo real de esa
+        # Eje Y: un tick por fila en su PICO, rotulado con la densidad de esa
         # muestra (nº de análisis ≈ density·n·bin_width). "peak": todas las filas
         # a la misma altura → los rótulos revelan que el pico de una vale 32 y el
         # de otra 8. "shared": las alturas ya son comparables (factor común).
         ax.set_yticks(yticks)
         ax.set_yticklabels(ylabels, fontsize=8)
-        ax.set_ylabel("Number of analyses (peak of each row)", fontsize=11)
+        ax.set_ylabel("Probability density" + (" × n" if shared_f else "")
+                      + " (peak of each row)", fontsize=11)
         # Grano encendido en Tabla 2: en el apilado la línea cruza todas las
         # filas, que es justo lo útil (dónde cae esa edad en cada muestra).
         for _ha in _hl_ages:
@@ -34316,9 +35820,17 @@ class MainWindow(QMainWindow):
                      framealpha=0.85,
                      title=self._ramp_var_label(_drcfg.get("var")),
                      title_fontsize=7.5)
+        elif show_rug:                  # los sets, si se piden (2026-12-31)
+            _handles = self._kde_dots_set_handles(
+                cfg, _dcb, _drcfg,
+                [_s for _n, rd in rows for (_a, _s, _e) in rd])
+            if _handles:
+                ax.legend(handles=_handles, fontsize=7.5, loc="upper right",
+                          framealpha=0.85)
         # Paso 9: la huella de los grupos — si cambian, el 🔒 se suelta.
         ax._p5_frame_sig = _sp["sig"]
         self._apply_axes_style(ax, _ksty, style_key="kde_style")
+        self._kde_log_ticks(ax)
         # Paso 9: un recuadro y un rótulo por grupo (después del estilo: lee
         # los lados, el color y el grosor del marco que dejó Style). Los
         # rótulos de grupo van a la izquierda de las claves de afuera (9b).
@@ -34360,8 +35872,9 @@ class MainWindow(QMainWindow):
         # fijo). Con pocas filas el mínimo queda bajo el viewport = sin scroll.
         self._set_p5_canvas_min_height(self._kde_canvas, _min_px)
         self._kde_canvas.draw_idle()
-        bw_txt = ("auto " if bw_auto else "") + (
-            f"bw≈{bw_max:.0f} Ma" if bw_auto else f"bw={bw_manual:.0f} Ma")
+        _bws = bw_max if bw_auto else bw_manual
+        bw_txt = ("auto bw≈" if bw_auto else "bw=") + (
+            f"{100 * np.expm1(_bws):.1f} %" if log_x else f"{_bws:.0f} Ma")
         scale_txt = "shared scale" if shared_f is not None else "peak scale"
         peak_txt = (f" · {n_peaks_total} peak(s) (n≥{peak_min_n})"
                     if show_peaks else "")
@@ -35124,6 +36637,10 @@ class MainWindow(QMainWindow):
                 _rb.setEnabled(False)
                 _rb.setToolTip("Turn on 'Concordia age' in "
                                "U-Pb ▸ U-Pb ages.")
+            if _aid == "pbc" and not self._read_panel4_config().get(
+                    "pbc_enabled", False):                        # N5
+                _rb.setEnabled(False)
+                _rb.setToolTip("Turn on the common-Pb correction in U-Pb.")
         _ksel = (_kage_ids.index(_kage_cur) if _kage_cur in _kage_ids else 0)
         if not _kage_grp.button(_ksel).isEnabled():
             _ksel = 0
@@ -35132,14 +36649,31 @@ class MainWindow(QMainWindow):
         # aquí que se usa la Best age (§92).
         _kage_raw = (cfg.get("kde_age_source")
                      or self._read_panel4_config().get("wmean_age_source"))
-        if _kage_raw == "concordia" and not _kage_conc_ok:
+        _kage_pb_off = (_kage_raw == "pbc" and not self._read_panel4_config()
+                        .get("pbc_enabled", False))
+        if (_kage_raw == "concordia" and not _kage_conc_ok) or _kage_pb_off:
             _kfb = QLabel(
+                "The common-Pb correction is off in U-Pb, so this diagram "
+                "uses the Best age." if _kage_pb_off else
                 "'Concordia age' is off in U-Pb ▸ U-Pb ages, so this diagram "
                 "uses the Best age.")
             _kfb.setWordWrap(True)
             _kfb.setStyleSheet("color:#c0392b; font-size:11px; "
                                "background:transparent;")
             _kage_l.addWidget(_kfb)
+        # Punto 3 (2026-12-30): eje de edad logarítmico.
+        klog_check = QCheckBox("Logarithmic age axis")
+        klog_check.setStyleSheet("QCheckBox { font-size: 12px; }")
+        klog_check.setToolTip(
+            "Gives young and old populations the same room. The curve and the "
+            "histogram are computed on the logarithm of the age, so the "
+            "bandwidth and the bin width become percentages of the age and "
+            "the area under the curve stays proportional to the number of "
+            "grains.")
+        klog_check.setChecked(bool(cfg.get("kde_log_x")))
+        _kage_l.addSpacing(4)
+        _kage_l.addWidget(klog_check)
+        klog_check.setVisible(_kdiag in ("kde", "stacked"))
         outer.addWidget(_kage_sub)
         outer.addSpacing(6)
 
@@ -35253,11 +36787,26 @@ class MainWindow(QMainWindow):
         # 2026-09-29: "Set + variable — one ramp per set", la ÚLTIMA opción.
         _kcb_sr_rb, _kcb_sr_box, _kcb_sr_read = self._add_set_ramp_option(
             dlg, _kcb_rb, _kcb_grp, _kcb_l, cfg, "kde_dots_set_ramp",
-            fallback_var=self._kde_dots_ramp_cfg(cfg).get("var"))
+            fallback_var=self._kde_dots_ramp_cfg(cfg).get("var"),
+            legend_option=False)
         # 2026-10-08: una rampa por MUESTRA (radio 6).
         _kcb_smr_rb, _kcb_smr_box, _kcb_smr_read = self._add_set_ramp_option(
             dlg, _kcb_rb, _kcb_grp, _kcb_l, cfg, "kde_dots_sample_ramp",
             fallback_var=self._kde_dots_ramp_cfg(cfg).get("var"), by="sample")
+        # 2026-12-31: los sets de los puntos, en la leyenda (opcional). Una
+        # sola casilla para "Set" y "Set + variable"; en el radial, "Set" ya
+        # los lleva siempre.
+        _kds_leg = QCheckBox("List the sets in the legend")
+        _kds_leg.setStyleSheet("QCheckBox { font-size: 12px; }")
+        _kds_leg.setToolTip(self._SET_LEGEND_TIP)
+        _kds_leg.setChecked(bool(cfg.get("kde_dots_set_legend")))
+        _kds_leg.clicked.connect(
+            lambda _on: self._p5s_legend_on(_kds_leg))
+        _kcb_l.addWidget(_kds_leg)
+        # El radial los lista de fábrica: su propia casilla (2027-01-01).
+        _krad_leg, _krad_leg_read = self._set_legend_check(
+            cfg, "kde_radial_set_legend")
+        _kcb_l.addWidget(_krad_leg)
         # Tamaño y opacidad de los puntos (antes fijos en el código).
         _kdl_row = QHBoxLayout()
         _kdl_row.setContentsMargins(0, 4, 0, 0)
@@ -35293,6 +36842,8 @@ class MainWindow(QMainWindow):
             _kcb_smp_box.setVisible(_cid == 0)
             _kcb_set_box.setVisible(_cid == 1)
             _kcb_sr_box.setVisible(_cid == 5)
+            _kds_leg.setVisible(_cid == 5 or (_cid == 1 and not _is_rad))
+            _krad_leg.setVisible(_cid == 1 and bool(_is_rad))
             _kcb_smr_box.setVisible(_cid == 6)
             _kcb_var_box.setVisible(_cid in (2, 3))
             self._colorby_place_var(
@@ -35375,6 +36926,15 @@ class MainWindow(QMainWindow):
         _kf_check.toggled.connect(_sync_kde_curve_enabled)
         _sync_kde_curve_enabled()
         curves_l.addWidget(pdp_check)
+        _cax_check = QCheckBox("Show the density axis (right)")
+        _cax_check.setObjectName("kdeCurveAxis")
+        _cax_check.setStyleSheet("QCheckBox { font-size: 12px; }")
+        _cax_check.setToolTip(
+            "The curves are probability densities, not numbers of analyses: "
+            "with the\nhistogram on, they have their own axis at the right. "
+            "Without the histogram\nthe left axis is the density.")
+        _cax_check.setChecked(bool(cfg.get("kde_curve_axis", True)))
+        curves_l.addWidget(_cax_check)
         outer.addWidget(curves_sub)
 
         # ── Histogram ────────────────────────────────────────────────────────
@@ -35452,8 +37012,7 @@ class MainWindow(QMainWindow):
             "color: #4a6a8a; font-size: 12px; background: transparent;")
         bin_edit = QLineEdit(f"{float(bin_i):g}")
         bin_edit.setFixedWidth(80)
-        bin_edit.setToolTip("Histogram bin width in Ma (e.g., 50). Also sets the "
-                            "KDE/PDP vertical scale (n·bin width).")
+        bin_edit.setToolTip("Histogram bin width in Ma (e.g., 50).")
         bin_row.addWidget(bin_lbl)
         bin_row.addWidget(bin_edit)
         bin_row.addStretch()
@@ -35507,6 +37066,26 @@ class MainWindow(QMainWindow):
         bw_auto_check.toggled.connect(_sync_bw_enabled)
         _sync_bw_enabled()
         outer.addWidget(bw_sub)
+
+        # Con el eje log, los dos anchos van en % de la edad. Cada unidad
+        # conserva su valor: ir y venir no pierde lo tecleado.
+        _w_txt = {
+            False: (f"{float(bw_manual_i):g}", f"{float(bin_i):g}"),
+            True: tuple(f"{100 * math.expm1(v):.4g}" for v in
+                        self._kde_scale_cfg(dict(cfg, kde_log_x=True))[1:])}
+        _w_now = [False]
+
+        def _sync_klog(*_a):
+            on = klog_check.isChecked()
+            _w_txt[_w_now[0]] = (bw_edit.text(), bin_edit.text())
+            bw_edit.setText(_w_txt[on][0])
+            bin_edit.setText(_w_txt[on][1])
+            _w_now[0] = on
+            u = "% of the age" if on else "Ma"
+            bw_lbl.setText(f"Manual bandwidth ({u}):")
+            bin_lbl.setText(f"Bin width ({u}):")
+        klog_check.toggled.connect(_sync_klog)
+        _sync_klog()
 
         # ── Age-population peaks (KDE-3, criterio Gehrels) ───────────────────
         _peaks_hdr = _section("Age-population peaks")
@@ -35780,7 +37359,7 @@ class MainWindow(QMainWindow):
         excl_check = QCheckBox("Show excluded analyses (grey, in histogram)")
         excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         excl_check.setToolTip(
-            "Analyses excluded by the Panel 4 filter. Off (default): omitted "
+            "Analyses excluded by hand or in U-Pb ▸ Age discrimination. Off (default): omitted "
             "from the distribution.\nOn: a grey stacked segment in the histogram "
             "(never in the KDE/PDP).")
         excl_check.setChecked(bool(show_excl_i))
@@ -35815,16 +37394,17 @@ class MainWindow(QMainWindow):
         ys_l.setContentsMargins(8, 2, 0, 0)
         ys_l.setSpacing(2)
         ys_group = QButtonGroup(dlg)
-        rb_ys_peak = QRadioButton("Peak count per row (all rows same height)")
+        rb_ys_peak = QRadioButton("All rows the same height")
         rb_ys_shared = QRadioButton("Single shared scale (denser = taller)")
         rb_ys_peak.setStyleSheet("QRadioButton { font-size: 12px; }")
         rb_ys_shared.setStyleSheet("QRadioButton { font-size: 12px; }")
         rb_ys_peak.setToolTip(
             "Each sample's KDE is normalised to the same height (shape "
-            "comparison). The Y-axis tick on each row shows that sample's peak "
-            "count (≈ analyses per bin width at the mode).")
+            "comparison). The Y-axis tick on each row shows the "
+            "probability density at its peak.")
         rb_ys_shared.setToolTip(
-            "All samples share one count scale, so a denser sample is drawn "
+            "All samples share one scale (density × number of analyses), so a "
+            "denser sample is drawn "
             "taller; samples with few analyses look nearly flat.")
         ys_group.addButton(rb_ys_peak, 0)
         ys_group.addButton(rb_ys_shared, 1)
@@ -36215,7 +37795,11 @@ class MainWindow(QMainWindow):
             # El radial fija su propia geometría (arco 1:1, ejes a medida):
             # rangos, proporción y rejilla no aplican ahí.
             hide=({"markers", "samples", "log", "xrange", "yrange", "aspect",
-                   "grid"} if _is_rad else {"markers", "samples", "log"}),
+                   "grid"} if _is_rad else
+                  # La matriz son celdas: ni rejilla ni rangos (2026-12-31).
+                  {"markers", "samples", "log", "xrange", "yrange", "grid"}
+                  if _kdiag == "matrix" else
+                  {"markers", "samples", "log"}),
             legend_entries=self._current_legend_labels(self._kde_ax),
             style_key="kde_style")
         # 2026-09-25 (reporte de Guillermo: "Legend en Stacked no hace nada"):
@@ -36288,12 +37872,14 @@ class MainWindow(QMainWindow):
                 return
             # 2026-10-14 (decisión de Guillermo): sin leyenda, sus controles
             # se OCULTAN (antes, grises: no se sabía cuándo se encendían).
-            if m == 2 and _kcb_grp.checkedId() != 3:
+            if m == 2 and _kcb_grp.checkedId() != 3 and not (
+                    _kcb_grp.checkedId() in (1, 5) and _kds_leg.isChecked()):
                 _kde_leg_note(
                     True, "No legend box in the Stacked view: each row "
                     "carries its own sample label. A legend (and its "
                     "settings) appears when the grain dots are colored by "
-                    "classes.", whole=True, hide=True)
+                    "classes, or with \"List the sets in the legend\" "
+                    "(Content ▸ Analysis dots).", whole=True, hide=True)
             elif m == 3:
                 _kde_leg_note(
                     True, "No legend in the similarity matrix (its scale is "
@@ -36302,6 +37888,7 @@ class MainWindow(QMainWindow):
                 _kde_leg_note(False, whole=True, hide=True)
         _kde_grp.buttonToggled.connect(lambda *_: _sync_kde_legend())
         _kcb_grp.idToggled.connect(lambda *_: _sync_kde_legend())
+        _kds_leg.toggled.connect(lambda *_: _sync_kde_legend())
         _sync_kde_legend()
         app_l = _app_root      # el bloque de estilo va al raíz, no dentro
         app_l.addWidget(_style_box)
@@ -36331,15 +37918,25 @@ class MainWindow(QMainWindow):
             cfg["kde_show_hist"] = hist_check.isChecked()
             cfg["kde_bw_auto"] = bw_auto_check.isChecked()
             cfg["kde_show_excluded"] = excl_check.isChecked()
+            _w_txt[_w_now[0]] = (bw_edit.text(), bin_edit.text())
+            cfg["kde_log_x"] = klog_check.isChecked()
+            for _k, _t in (("kde_bandwidth_pct", _w_txt[True][0]),
+                           ("kde_bin_width_pct", _w_txt[True][1])):
+                try:
+                    _v = _typed_float(_t)
+                    if 0.0 < _v <= 200.0:
+                        cfg[_k] = _v
+                except ValueError:
+                    pass
             try:
-                _bin = float(bin_edit.text().strip())
+                _bin = _typed_float(_w_txt[False][1])
                 if not (0.0 < _bin <= 2000.0):
                     raise ValueError
             except ValueError:
                 _bin = float(bin_i)
             cfg["kde_bin_width"] = _bin
             try:
-                _bw = float(bw_edit.text().strip())
+                _bw = _typed_float(_w_txt[False][0])
                 if not (0.0 < _bw <= 2000.0):
                     raise ValueError
             except ValueError:
@@ -36360,14 +37957,14 @@ class MainWindow(QMainWindow):
                 _pn = int(peak_n_i)
             cfg["kde_peak_min_n"] = _pn
             try:
-                _ps = float(pk_s_edit.text().strip())
+                _ps = _typed_float(pk_s_edit.text())
                 if not (0.0 < _ps <= 10.0):
                     raise ValueError
             except ValueError:
                 _ps = float(peak_sig_i)
             cfg["kde_peak_sigma"] = _ps
             try:
-                _pp = float(pk_p_edit.text().strip())
+                _pp = _typed_float(pk_p_edit.text())
                 if not (0.0 <= _pp <= 100.0):
                     raise ValueError
             except ValueError:
@@ -36378,17 +37975,17 @@ class MainWindow(QMainWindow):
             cfg["kde_peak_label"] = pk_lbl_check.isChecked()
             cfg["kde_band_color"] = _band_state[0]
             try:
-                _ba = float(_band_al_edit.text().strip())
+                _ba = _typed_float(_band_al_edit.text())
                 cfg["kde_band_alpha"] = max(0.0, min(1.0, _ba))
             except ValueError:
                 cfg["kde_band_alpha"] = None
             try:
-                _rp = float(_rh_edit.text().strip())
+                _rp = _typed_float(_rh_edit.text())
                 cfg["kde_stack_row_pct"] = max(20.0, min(300.0, _rp))
             except ValueError:
                 cfg["kde_stack_row_pct"] = 100.0
             try:
-                _gpv = float(_gp_edit.text().strip())
+                _gpv = _typed_float(_gp_edit.text())
                 cfg["kde_stack_gap_pct"] = max(10.0, min(300.0, _gpv))
             except ValueError:
                 cfg["kde_stack_gap_pct"] = _STACK_GAP_PCT_DEFAULT
@@ -36397,13 +37994,14 @@ class MainWindow(QMainWindow):
             cfg["kde_single_color"] = _ks_state[0]
             cfg["kde_curve_color"] = _kc_state[0]
             try:
-                _lw = float(_kc_lw.text().strip())
+                _lw = _typed_float(_kc_lw.text())
                 cfg["kde_curve_lw"] = _lw if 0 < _lw <= 20 else None
             except ValueError:
                 cfg["kde_curve_lw"] = None
             cfg["kde_curve_fill"] = _kf_check.isChecked()
+            cfg["kde_curve_axis"] = _cax_check.isChecked()          # R7
             try:
-                _fa = float(_kf_a.text().strip())
+                _fa = _typed_float(_kf_a.text())
                 if not 0.0 <= _fa <= 1.0:
                     raise ValueError
             except ValueError:
@@ -36415,7 +38013,7 @@ class MainWindow(QMainWindow):
             for _skey, _sed in (("stack_key_size", _key_sz),
                                 ("stack_group_size", _grp_sz)):
                 try:
-                    _sv = float(_sed.text().strip())
+                    _sv = _typed_float(_sed.text())
                     cfg["kde_style"][_skey] = max(4.0, min(40.0, _sv))
                 except ValueError:
                     cfg["kde_style"][_skey] = None
@@ -36430,11 +38028,14 @@ class MainWindow(QMainWindow):
             cfg["kde_dots_sample_ramp"] = _kcb_smr_read()
             cfg["kde_dots_ramp"] = _kcb_ramp_read()
             cfg["kde_dots_single_color"] = _kds_state[0]
+            cfg["kde_dots_set_legend"] = _kds_leg.isChecked()
+            if _is_rad:
+                cfg["kde_radial_set_legend"] = _krad_leg_read()
             for _key, _ed, _lo, _hi in (("kde_dots_size", _kd_sz, 0, 30),
                                         ("kde_dots_alpha", _kd_al, 0, 1)):
                 # Tamaño > 0; opacidad 0–1 (0 vale: esconde los puntos).
                 try:
-                    _v = float(_ed.text().strip())
+                    _v = _typed_float(_ed.text())
                     _ok = (_lo < _v <= _hi) if _key == "kde_dots_size" \
                         else (_lo <= _v <= _hi)
                     cfg[_key] = _v if _ok else None
@@ -36452,13 +38053,13 @@ class MainWindow(QMainWindow):
                 "single" if _kde_color_group.checkedId() == 1 else "sample")
             cfg["kde_style"]["stack_single_color"] = _single_state[0]
             try:
-                _st = float(_strength_edit.text().strip())
+                _st = _typed_float(_strength_edit.text())
             except ValueError:
                 _st = 0.85
             cfg["kde_style"]["stack_fill_strength"] = max(0.0, min(1.0, _st))
             cfg["kde_style"]["stack_line_color"] = _line_state[0]
             try:
-                _lw = float(_line_w_edit.text().strip())
+                _lw = _typed_float(_line_w_edit.text())
                 cfg["kde_style"]["stack_line_width"] = max(0.1, min(10.0, _lw))
             except ValueError:
                 cfg["kde_style"]["stack_line_width"] = None
@@ -36528,7 +38129,7 @@ class MainWindow(QMainWindow):
         plot_btn = QPushButton("📊  Plot it!")
         plot_btn.setObjectName("actionBtn")
         plot_btn.setToolTip("Generate the Ti-in-zircon boxplot from the latest "
-                            "Panel 4 calculation")
+                            "calculation (Table 2)")
         # §31 Fase 2: el estilo primario vive en el QSS global (#actionBtn).
         plot_btn.clicked.connect(self._update_tibox_plot)
         action_bar.addWidget(plot_btn)
@@ -36819,7 +38420,8 @@ class MainWindow(QMainWindow):
                     and active_order else "the samples shown")
             if not _shown:
                 _why = ("No Ti temperatures to plot.\n"
-                        "(enable Ti thermometry in Calculations ▸ Ti)"
+                        "(they need Ti in Table 1 and P, aTiO₂ and aSiO₂\n"
+                        "for each sample: Ti, in the left rail)"
                         if not any(e["ti_t_c"] is not None
                                    for e in (self.calc_results or []))
                         else f"No Ti temperatures in {_who}.")
@@ -37144,6 +38746,10 @@ class MainWindow(QMainWindow):
         if drew_mean:
             handles.append(Line2D([0], [0], color=MEAN_COLOR, linewidth=1.8,
                                   label="Mean ± σ_pop"))
+        if _sr_bars:
+            handles = self._ramp_set_handles(
+                _rcfg, _sr_bars, [h.get_label() for h in handles]
+            ) + list(handles)
         if handles:
             ax.legend(handles=handles, fontsize=8, loc="best", framealpha=0.9)
 
@@ -37169,12 +38775,15 @@ class MainWindow(QMainWindow):
                     labels.append(f"{name}\nn = {n}/{total}")
                     continue
                 if _many:   # una línea COMPACTA rotada (multilínea a 0° se encima)
-                    tline = (f"{m:.0f}±{sigma_2pop:.0f}°C"
+                    tline = (self._pm_txt(m, sigma_2pop, "{:.0f}".format,
+                                          "{:.0f}".format, "°C", False, "±",
+                                          "")
                              if sigma_2pop is not None else f"{m:.0f}°C")
                     nline = f"n={n}/{total}" if total > n else f"n={n}"
                     labels.append(f"{name} · {tline} · {nline}")
                 else:       # multilínea espaciada de siempre (pocas cajas)
-                    tline = (f"{m:.0f} ± {sigma_2pop:.0f} °C"
+                    tline = (self._pm_txt(m, sigma_2pop, "{:.0f}".format,
+                                          "{:.0f}".format, "°C", False)
                              if sigma_2pop is not None else f"{m:.0f} °C")
                     nline = f"n = {n}/{total}" if total > n else f"n = {n}"
                     labels.append(f"{name}\n{tline}\n{nline}")
@@ -37435,7 +39044,7 @@ class MainWindow(QMainWindow):
         stats_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         stats_check.setToolTip(
             "Below each box, print the arithmetic mean T ± σ_pop (2·population "
-            "SD) and n = used/total — the same numbers the Panel 4 Ti Summary "
+            "SD) and n = used/total — the same numbers the Results window "
             "reports for that group.")
         stats_check.setChecked(bool(show_stats_i))
         wm_l.addWidget(stats_check)
@@ -37528,6 +39137,7 @@ class MainWindow(QMainWindow):
             _cb, _rc, _ssr = _cb_api["read"]()
             cfg["tibox_color_by"] = _cb
             cfg["tibox_single_color"] = _cb_api["single_read"]()
+            cfg["tibox_set_legend"] = _cb_api["set_legend_read"]()
             cfg["tibox_marker_by"] = _mk.pop("marker_by")
             cfg["tibox_ramp"] = _rc
             if _cb_api["set_ramp_read"]() is not None:
@@ -37611,7 +39221,7 @@ class MainWindow(QMainWindow):
         plot_btn = QPushButton("📊  Plot it!")
         plot_btn.setObjectName("actionBtn")
         plot_btn.setToolTip("Generate the bivariate plot from the latest "
-                            "Panel 4 calculation")
+                            "calculation (Table 2)")
         # §31 Fase 2: el estilo primario vive en el QSS global (#actionBtn).
         plot_btn.clicked.connect(self._update_biv_plot)
         action_bar.addWidget(plot_btn)
@@ -37676,6 +39286,9 @@ class MainWindow(QMainWindow):
             cat.append(("age:7_6",  "²⁰⁷Pb/²⁰⁶Pb age (Ma)"))
             if p4.get("compute_concordia", False):
                 cat.append(("age:concordia", "Concordia age (Ma)"))
+            if p4.get("pbc_enabled", False):
+                cat.append(("age:pbc",
+                            "²⁰⁶Pb/²³⁸U, common-Pb corrected (Ma)"))
         # Elementos traza + REE crudos: columnas dinámicas presentes en Tabla 1.
         # Se excluyen los headers "±2se\n…" (son el σ del elemento, no un eje) y
         # "Th/U" (esa razón vive en la familia t2 si está activa en Panel 4).
@@ -37938,7 +39551,7 @@ class MainWindow(QMainWindow):
             if not t:
                 continue
             try:
-                v = float(t)
+                v = _typed_float(t)
             except ValueError:
                 bad.append(t)
                 continue
@@ -38281,7 +39894,8 @@ class MainWindow(QMainWindow):
                             fig.subplots_adjust(right=_want)
                             changed = True
                     p_host = _host.get_position(original=False)
-                    nx = p_host.x1 + self._CB_GAP_IN / W
+                    nx = p_host.x1 + (self._CB_GAP_IN + getattr(
+                        _host, "_zirclock_right_in", 0.0)) / W
                     if placement == "left":
                         _want = min(0.70, _restore_m + _V_RES_IN / W)
                         _sp = fig.subplotpars
@@ -38393,12 +40007,22 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _sample_ramp_one_bar(srcfg):
-        """¿Rampa por muestra con el MISMO rango ("Shared by all samples") y
-        los MISMOS colores ("Same colors for every sample")? Entonces todas
-        las barras serían idénticas: va UNA sola (2026-10-08, Guillermo)."""
+        """¿Rampa por muestra (o por set) con el MISMO rango ("Shared by all")
+        y los MISMOS colores (un par común o una paleta)? Entonces todas las
+        barras serían idénticas: va UNA sola (2026-10-08, Guillermo)."""
         s = srcfg or {}
-        return (s.get("by") == "sample" and bool(s.get("same_color"))
-                and s.get("range") == "shared")
+        return bool(s.get("same_color")) and s.get("range") == "shared"
+
+    def _ramp_group_rc(self, srcfg, ent, base):
+        """Los colores de la rampa de UN grupo, como config de
+        `_make_ramp_mapper`: una paleta conocida (viridis, plasma…; punto 4
+        de la lista del 2026-12-30: el mismo menú que "Variable") o, si no,
+        el par claro → pleno de `_ramp_group_colors`."""
+        name = (srcfg or {}).get("cmap")
+        if (srcfg or {}).get("same_color") and name and name != "custom2":
+            return {"cmap": name, "reversed": bool(srcfg.get("reversed"))}
+        c0, c1 = self._ramp_group_colors(srcfg, ent, base)
+        return {"cmap": "custom2", "c0": c0, "c1": c1}
 
     @staticmethod
     def _set_ramp_entry(srcfg, skey):
@@ -38458,8 +40082,7 @@ class MainWindow(QMainWindow):
             if skey not in vals_by:
                 continue
             ent = self._set_ramp_entry(srcfg, skey)
-            c0, c1 = self._ramp_group_colors(srcfg, ent, base)
-            rc = {"cmap": "custom2", "c0": c0, "c1": c1}
+            rc = self._ramp_group_rc(srcfg, ent, base)
             src = all_vals if shared else vals_by[skey]
             if src:
                 lo, hi = min(src), max(src)
@@ -38473,6 +40096,62 @@ class MainWindow(QMainWindow):
             if vals_by[skey]:
                 bars.append((lab, sm))
         return mappers, bars, na
+
+    @staticmethod
+    def _legend_has(name, labels):
+        """¿La leyenda ya nombra a ese set? (sola, con su n, con su edad o
+        como "set: X"): nunca dos entradas para lo mismo."""
+        for t in labels:
+            t = str(t)
+            if t in (name, f"set: {name}", f"set: ({name.lower()})") or any(
+                    t.startswith(name + sep)
+                    for sep in (" (n", "  (n", " — ", ": ")):
+                return True
+        return False
+
+    def _ramp_set_handles(self, srcfg, bars, have=(), text=None):
+        """Las entradas de leyenda de los sets CON rampa (2026-12-31, pedido
+        de Guillermo): opcionales ("List the sets in the legend"), porque su
+        barra ya los nombra y con muchos sets estorban. `have` = los textos
+        que la leyenda ya trae; `text` = {set: texto} para los diagramas que
+        escriben también su n."""
+        s = srcfg or {}
+        if not s.get("in_legend") or self._ramp_by_sample(s):
+            return []
+        out = []
+        for lab, sm in bars:
+            if self._legend_has(lab, have):
+                continue
+            cols = [sm.cmap(i / 15.0) for i in range(16)]
+            out.append(_RampSwatch((0, 0), 1, 1, cols,
+                                   label=(text or {}).get(lab, lab)))
+        return out
+
+    def _kde_dots_set_handles(self, cfg, mode, srcfg, sets, have=()):
+        """Los sets de los puntos de Age distribution (curva y Stacked), que
+        nunca han tenido entrada: con "List the sets in the legend", su color
+        simple o el degradado de su rampa. `sets` = el set de cada punto."""
+        if not cfg.get("kde_dots_set_legend") or mode not in ("set",
+                                                              "set_ramp"):
+            return []
+        from matplotlib.lines import Line2D
+        bars = dict(self._kde_setramp_bars) if mode == "set_ramp" else {}
+        cnt = {}
+        for st in sets:
+            cnt[st or ""] = cnt.get(st or "", 0) + 1
+        out = []
+        for k, lab, col, _v in self._set_ramp_groups(cnt):
+            if self._legend_has(lab, have):
+                continue
+            txt = f"{lab}  (n={cnt[k]})"
+            if lab in bars:
+                out += self._ramp_set_handles(
+                    {"in_legend": True}, [(lab, bars[lab])], (), {lab: txt})
+            else:
+                out.append(Line2D([], [], linestyle="none", marker="o",
+                                  markersize=6, markerfacecolor=col,
+                                  markeredgecolor="none", label=txt))
+        return out
 
     _SET_RAMP_UNS_COLOR = "#888888"   # base de la rampa de los granos sin set
 
@@ -38529,8 +40208,7 @@ class MainWindow(QMainWindow):
             if skey not in vals_by:
                 continue
             ent = self._set_ramp_entry(srcfg, skey)
-            c0, c1 = self._ramp_group_colors(srcfg, ent, base)
-            rc = {"cmap": "custom2", "c0": c0, "c1": c1}
+            rc = self._ramp_group_rc(srcfg, ent, base)
             src = all_vals if shared else vals_by[skey]
             if src:
                 lo, hi = min(src), max(src)
@@ -38736,7 +40414,8 @@ class MainWindow(QMainWindow):
                     y0 = y1 - 0.85 * _cap
                 y0 = y1 - (y1 - y0) * st["lf"]
                 thf, step = st["th"] / W, (st["th"] + _slot()) / W
-                x0 = p.x1 + 0.012
+                x0 = (p.x1 + 0.012
+                      + getattr(ax, "_zirclock_right_in", 0.0) / W)
                 for i, cb in enumerate(cbs):
                     q = cb.ax.get_position()
                     nx = x0 + i * step
@@ -38801,6 +40480,69 @@ class MainWindow(QMainWindow):
     _UNDER_GAP_PT = 4.0          # aire entre los nombres y las barras
     _UNDER_NUM_PT = 6.5          # tamaño de los números
 
+    def _draw_sample_ramp_rows(self, attr, ax, bars, var_label, names):
+        """Tera-Wasserburg apilado con una rampa por muestra (2026-12-31): la
+        barra de cada muestra, chica, a la derecha de SU fila — con una barra
+        de alto completo por muestra el gráfico quedaba en la mitad del ancho
+        y había que buscar cuál era de quién. `names` = las filas, de arriba
+        abajo; cada fila mide una unidad del eje Y."""
+        from matplotlib.ticker import MaxNLocator
+        fig = ax.figure
+        W = float(fig.get_figwidth()) or 1.0
+        th, gap, room = 0.13, 0.12, 0.78              # pulgadas
+        fig.subplots_adjust(right=max(0.30, fig.subplotpars.right - room / W))
+        n, cbs, idx = len(names), [], []
+        try:
+            for lab, sm in bars:
+                if lab not in names:
+                    continue
+                cax = fig.add_axes([0.0, 0.0, 0.01, 0.05])
+                cb = fig.colorbar(sm, cax=cax)
+                cb.ax.yaxis.set_major_locator(MaxNLocator(nbins=3))
+                cb.ax.tick_params(labelsize=7, length=2, pad=1.5, width=0.5)
+                cb.outline.set_linewidth(0.5)
+                cb.ax.minorticks_off()
+                cb._zirclock_place = "row"
+                cbs.append(cb)
+                idx.append(names.index(lab))
+        except Exception:
+            return
+        if not cbs:
+            return
+        vt = ax.text(0.0, 0.0, var_label, transform=fig.transFigure,
+                     ha="center", va="bottom", fontsize=8, fontweight="bold",
+                     clip_on=False, zorder=7)
+
+        def _follow(_evt=None):
+            changed = False
+            try:
+                p = ax.get_position()
+                fw = float(fig.get_figwidth()) or 1.0
+                rh = p.height / n
+                for cb, i in zip(cbs, idx):
+                    nb = [p.x1 + gap / fw, p.y1 - (i + 0.85) * rh, th / fw,
+                          0.70 * rh]
+                    q = cb.ax.get_position()
+                    if any(abs(a - b) > 1e-5 for a, b in
+                           zip((q.x0, q.y0, q.width, q.height), nb)):
+                        cb.ax.set_position(nb)
+                        changed = True
+                _vp = (p.x1 + (gap + room) / 2.0 / fw,
+                       p.y1 - 0.13 * rh)
+                if any(abs(a - b) > 1e-5
+                       for a, b in zip(vt.get_position(), _vp)):
+                    vt.set_position(_vp)
+                    changed = True
+            except Exception:
+                pass
+            if changed and _evt is not None:
+                fig.canvas.draw_idle()
+        cid = fig.canvas.mpl_connect("draw_event", _follow)
+        _follow()
+        setattr(self, attr, {"fig": fig, "cbs": cbs, "cid": cid,
+                             "restore_right": fig.subplotpars.right
+                             + room / W})
+
     def _draw_sample_ramp_under(self, attr, ax, bars, var_label, xs):
         """`bars` = [(muestra, ScalarMappable)]; `xs` = {muestra: x en datos}
         (el pie de su concordia, o donde quedó su nombre). Las barras siguen
@@ -38816,8 +40558,7 @@ class MainWindow(QMainWindow):
                              + num_pt * 1.25 + 3.0)
         cbs, xs_ord = [], []
 
-        def _fmt(v):
-            return f"{v:.3g}"
+        _fmt = self._ramp_end_text
         try:
             for lab, sm in bars:
                 if lab not in xs:
@@ -38895,9 +40636,325 @@ class MainWindow(QMainWindow):
         setattr(self, attr, {"fig": fig, "cbs": cbs, "cid": cid,
                              "restore_right": fig.subplotpars.right})
 
+    @staticmethod
+    def _ramp_end_text(v):
+        """El mínimo o el máximo de una barra chica: 3 cifras, y de mil en
+        adelante entero ("4970", no "4.97e+03")."""
+        v = float(v)
+        return f"{v:.0f}" if 1000 <= abs(v) < 1e6 else f"{v:.3g}"
+
+    def _draw_set_ramp_blocks(self, attr, ax, per_sample, var_label, xs=None,
+                              rows=None):
+        """Rampa POR SET con las barras chicas junto a cada muestra
+        (2026-12-31, Guillermo: cuatro muestras con dos sets eran siete barras
+        de alto completo a la derecha). `per_sample` = [(muestra, [(set,
+        ScalarMappable)])]. Con `xs` ({muestra: x en datos}) van apiladas
+        DEBAJO de cada concordia; con `rows` (muestras de arriba abajo, una
+        unidad del eje Y cada una), a la derecha de cada fila. Cada barra lleva
+        el nombre de su set encima y su mínimo y su máximo a los lados (o bajo
+        sus puntas, si no hay ancho)."""
+        import re
+        fig = ax.figure
+        name_pt, num_pt, th_in = 7.0, self._UNDER_NUM_PT, self._UNDER_TH_IN
+        room_in = 1.55
+        restore = fig.subplotpars.right
+        blocks, cbs = [], []
+        try:
+            if rows is not None:
+                W = float(fig.get_figwidth()) or 1.0
+                fig.subplots_adjust(right=max(0.30, restore - room_in / W))
+            for sn, bars in per_sample:
+                grp = []
+                for lab, sm in bars:
+                    cax = fig.add_axes([0.0, 0.0, 0.05, 0.01])
+                    cb = fig.colorbar(sm, cax=cax, orientation="horizontal")
+                    cb.ax.minorticks_off()
+                    cb.set_ticks([])
+                    cb.outline.set_linewidth(0.5)
+                    cb._zirclock_place = "under"
+                    cbs.append(cb)
+
+                    def _txt(s, size, **kw):
+                        return ax.text(0.0, 0.0, s, fontsize=size,
+                                       transform=fig.transFigure,
+                                       clip_on=False, zorder=7, **kw)
+                    nm = _txt(lab, name_pt, ha="center", va="bottom")
+                    # La clave de siempre: renombrar un set en una barra lo
+                    # renombra en todas (y también en la fila de la derecha).
+                    nm._p5_cbkey = f"cbar_title:{lab}"
+                    lo = _txt(self._ramp_end_text(sm.norm.vmin), num_pt,
+                              ha="right", va="center")
+                    hi = _txt(self._ramp_end_text(sm.norm.vmax), num_pt,
+                              ha="left", va="center")
+                    lo._p5_noedit = hi._p5_noedit = True
+                    grp.append((cb, nm, lo, hi))
+                if grp:
+                    blocks.append((sn, grp))
+        except Exception:
+            return
+        if not cbs:
+            return
+        vt = ax.text(0.0, 0.0, var_label, transform=fig.transFigure,
+                     ha="right" if rows is None else "center",
+                     va="center" if rows is None else "bottom", fontsize=8,
+                     fontweight="bold", clip_on=False, zorder=7)
+        vt._p5_cbkey = f"cbar_var@{var_label}"
+        if rows is None:
+            ax._p5_under_artists = [vt] + [cb.ax for cb in cbs] + [
+                t for _s, g in blocks for b in g for t in b[1:]]
+        n_max = max(len(g) for _s, g in blocks)
+
+        def _follow(_evt=None):
+            changed = False
+
+            def _put(t, x, y):
+                nonlocal changed
+                if any(abs(a - b) > 1e-5
+                       for a, b in zip(t.get_position(), (x, y))):
+                    t.set_position((x, y))
+                    changed = True
+
+            def _style(t, **kw):
+                nonlocal changed
+                for k, v in kw.items():
+                    if getattr(t, "get_" + k)() != v:
+                        getattr(t, "set_" + k)(v)
+                        changed = True
+            try:
+                r = (getattr(_evt, "renderer", None)
+                     or fig.canvas.get_renderer())
+                if _evt is None:
+                    ax.xaxis.get_tightbbox(r)       # coloca las etiquetas
+                fw = float(fig.bbox.width) or 1.0
+                fh = float(fig.bbox.height) or 1.0
+                px = fig.dpi / 72.0
+                axb = ax.get_window_extent(r)
+                every = [b for _s, g in blocks for b in g]
+                # Ancho disponible para cada columna de barras.
+                if rows is None:
+                    xc = [float(ax.transData.transform((xs[s], 0.0))[0])
+                          for s, _g in blocks]
+                    all_x = sorted(float(ax.transData.transform((x, 0.0))[0])
+                                   for x in xs.values())
+                    room = min([0.92 * (b - a) for a, b in
+                                zip(all_x, all_x[1:]) if b - a > 1.0]
+                               + [2.2 * fig.dpi])
+                else:
+                    room = (room_in - 0.20) * fig.dpi
+                    xc = [axb.x1 + 0.12 * fig.dpi + room / 2.0] * len(blocks)
+                # Un solo tamaño para los números: el que deje un par
+                # (mínimo y máximo) en el ancho de una columna.
+                nums = [t for b in every for t in b[2:]]
+                nw = max(t.get_window_extent(r).width * num_pt
+                         / t.get_fontsize() for t in nums) + 2.5 * px
+                nfs = max(4.0, min(num_pt, num_pt * room / (2.0 * nw)))
+                nw *= nfs / num_pt
+                for t in nums:
+                    if abs(t.get_fontsize() - nfs) > 0.05:
+                        t.set_fontsize(nfs)
+                        changed = True
+                # Los nombres largos se parten en renglones (por espacios,
+                # guiones o guiones bajos) y solo después se encogen.
+                for b in every:
+                    t = b[1]
+                    if t.get_text() != getattr(t, "_zirclock_wrapped", None):
+                        t._zirclock_full = t.get_text()   # nuevo o editado
+                    full = t._zirclock_full
+                    if "\n" in full:
+                        continue
+                    now = t.get_text()
+                    t.set_text(full)
+                    wf = (t.get_window_extent(r).width * name_pt
+                          / t.get_fontsize())
+                    if wf > room:
+                        lines = [""]
+                        lim = max(6, int(len(full) * room / wf))
+                        for part in re.split(r"(?<=[ _-])", full):
+                            if lines[-1] and len(
+                                    (lines[-1] + part).rstrip()) > lim:
+                                lines.append("")
+                            lines[-1] += part
+                        t.set_text("\n".join(x.strip() for x in lines))
+                    t._zirclock_wrapped = t.get_text()
+                    changed = changed or t.get_text() != now
+                # Un solo tamaño para todos los nombres: el que quepa.
+                wn = max(b[1].get_window_extent(r).width
+                         * name_pt / b[1].get_fontsize() for b in every)
+                fs = name_pt if wn <= room else max(4.5, name_pt * room / wn)
+                for b in every:
+                    if abs(b[1].get_fontsize() - fs) > 0.05:
+                        b[1].set_fontsize(fs)
+                        changed = True
+                side = room - 2.0 * nw >= 0.35 * fig.dpi
+                want = max(wn * fs / name_pt,
+                           0.65 * fig.dpi + (2.0 * nw if side else 0.0))
+                L = min(want, room) - (2.0 * nw if side else 0.0)
+                h_name = max(b[1].get_window_extent(r).height
+                             for b in every) + 1.5 * px
+                th = th_in * fig.dpi
+                h_num = 0.0 if side else nfs * 1.35 * px
+                step = h_name + th + h_num + 5.0 * px
+                if rows is None:
+                    tb = [t.get_window_extent(r) for t in ax.get_xticklabels()
+                          if t.get_visible() and t.get_text().strip()]
+                    top = (min(b.y0 for b in tb) if tb else axb.y0) - 4.0 * px
+                    # El título del eje X baja lo que ocupan las barras.
+                    _pad = 6.0 + n_max * step / px
+                    if abs(ax.xaxis.labelpad - _pad) > 0.5:
+                        ax.xaxis.labelpad = _pad
+                        changed = True
+                    tops = [top] * len(blocks)
+                else:
+                    rh = axb.height / len(rows)
+                    step = min(step, 0.86 * rh / n_max)
+                    tops = [axb.y1 - rh * (rows.index(s) + 0.5)
+                            + step * len(g) / 2.0 for s, g in blocks]
+                for (sn, grp), cx, y0 in zip(blocks, xc, tops):
+                    for i, (cb, nm, lo, hi) in enumerate(grp):
+                        yb = y0 - i * step - h_name       # borde de arriba
+                        _put(nm, cx / fw, (yb + 1.5 * px) / fh)
+                        q = cb.ax.get_position()
+                        nb = [(cx - L / 2.0) / fw, (yb - th) / fh, L / fw,
+                              th / fh]
+                        if any(abs(a - b) > 1e-5 for a, b in
+                               zip((q.x0, q.y0, q.width, q.height), nb)):
+                            cb.ax.set_position(nb)
+                            changed = True
+                        if side:
+                            _style(lo, ha="right", va="center")
+                            _style(hi, ha="left", va="center")
+                            ym, g = yb - th / 2.0, 2.5 * px
+                        else:
+                            _style(lo, ha="left", va="top")
+                            _style(hi, ha="right", va="top")
+                            ym, g = yb - th - 1.5 * px, 0.0
+                        _put(lo, (cx - L / 2.0 - g) / fw, ym / fh)
+                        _put(hi, (cx + L / 2.0 + g) / fw, ym / fh)
+                if rows is None:
+                    # La variable, una vez, a la izquierda del primer bloque.
+                    g0 = blocks[0][1]
+                    left = min([xc[0] - L / 2.0 - (nw if side else 0.0)]
+                               + [xc[0] - b[1].get_window_extent(r).width / 2.0
+                                  for b in g0])
+                    _put(vt, (left - 5.0 * px) / fw,
+                         (tops[0] - (len(g0) * step - 5.0 * px) / 2.0) / fh)
+                else:
+                    _put(vt, xc[0] / fw, (tops[0] + 3.0 * px) / fh)
+            except Exception:
+                pass
+            if changed and _evt is not None:
+                fig.canvas.draw_idle()
+        cid = fig.canvas.mpl_connect("draw_event", _follow)
+        _follow()
+        _follow()           # el tamaño de los nombres cambia su alto
+        setattr(self, attr, {"fig": fig, "cbs": cbs, "cid": cid,
+                             "restore_right": restore})
+
+    def _set_bars_by_sample(self, drawn, by_sample, bars, srcfg):
+        """[(muestra, [(set, ScalarMappable)])]: de las barras de la rampa por
+        set, las de los sets que cada muestra tiene DIBUJADOS (incluidos y con
+        valor), en el orden de Manage Sets."""
+        out = []
+        for sn in drawn:
+            has = {self._ramp_group_key(p["entry"], srcfg) or "Unassigned"
+                   for p in by_sample[sn]
+                   if not p["excluded"] and not p.get("_off")
+                   and p.get("_rv") is not None and p["_rv"] == p["_rv"]}
+            mine = [(lab, sm) for lab, sm in bars if lab in has]
+            if mine:
+                out.append((sn, mine))
+        return out
+
+    _SET_LEGEND_TIP = (
+        "Adds the name of every set on the plot to the legend; a set with a "
+        "ramp is shown with its color gradient. Handy with one or two sets. "
+        "It also turns on Show legend (Style ▸ Legend), where the legend is "
+        "edited.")
+
+    @staticmethod
+    def _p5s_legend_on(chk):
+        """Pedir los sets en la leyenda con "Show legend" apagado (Style) no
+        haría nada: al marcar la casilla, se enciende también."""
+        show = chk.window().findChild(QCheckBox, "p5LegendShow")
+        if chk.isChecked() and show is not None and not show.isChecked():
+            show.setChecked(True)
+
+    _SET_LEGEND_KEYS = {
+        "me_style": "me_set_legend", "biv_style": "biv_set_legend",
+        "tect_style": "tect_set_legend", "tibox_style": "tibox_set_legend",
+        "hf_style": "hf_set_legend", "wmean_style": "wmean_set_legend",
+        "concordia_style": "concordia_set_legend",
+        "kde_style": "kde_radial_set_legend"}
+
+    def _set_legend_check(self, cfg, key):
+        """"List the sets in the legend" de Color by ▸ Set (2027-01-01):
+        encendida de fábrica. Devuelve (casilla, read). Sin marcar si Show
+        legend está apagado, que es por lo que no se ven; marcarla lo
+        enciende. Solo un CLIC cambia lo guardado."""
+        pref = [cfg.get(key, True) is not False]
+        chk = QCheckBox("List the sets in the legend")
+        chk.setStyleSheet("QCheckBox { font-size: 12px; }")
+        chk.setToolTip(self._SET_LEGEND_TIP)
+        chk.setChecked(pref[0])
+
+        def _sync():
+            show = chk.window().findChild(QCheckBox, "p5LegendShow")
+            if show is None:
+                return
+            chk.setChecked(pref[0] and show.isChecked())
+            show.toggled.connect(
+                lambda on: chk.setChecked(pref[0] and on))
+
+        def _clicked(on):
+            pref[0] = bool(on)
+            self._p5s_legend_on(chk)
+
+        def _start():                    # "Show legend" se arma después
+            try:
+                _sync()
+            except RuntimeError:         # el diálogo ya se cerró
+                pass
+        chk.clicked.connect(_clicked)
+        QTimer.singleShot(0, _start)
+        return chk, lambda: pref[0]
+
+    def _set_legend_hidden(self, style_key, labels):
+        """Las entradas de sets que Color by ▸ Set no debe listar (casilla
+        apagada). La EDAD de un set se queda: es otra cosa."""
+        key = self._SET_LEGEND_KEYS.get(style_key)
+        proj = self.projects.get(self.current_project) or {}
+        cfg = proj.get("panel5_config") or {}
+        if key is None:
+            return set()
+        if style_key == "concordia_style":
+            if cfg.get("concordia_sbs_on"):
+                key, cfg = "concordia_sbs_set_legend", dict(
+                    cfg, **_sbs_cfg_view(cfg))
+            mode = self._concordia_color_by(cfg)
+        elif style_key == "me_style":
+            mode = (cfg.get("me_style") or {}).get("color_by")
+            if (cfg.get("me_ramp") or {}).get("on"):
+                mode = "ramp"
+        elif style_key == "kde_style":
+            mode = (self._kde_dots_color_by(cfg)
+                    if _kde_diagram_of(cfg) == "radial" else None)
+        else:
+            mode = getattr(self, f"_{style_key[:-6]}_color_by")(cfg)
+        if mode != "set" or cfg.get(key, True) is not False:
+            return set()
+        names = ({s_.get("name") for s_ in proj.get("sets") or []}
+                 | {"Unassigned", "(unassigned)", "Data unassigned in sets"})
+        out = set()
+        for t in labels:
+            n = " ".join(str(t).split()).split(" (n")[0].removeprefix("set: ")
+            if n in names:
+                out.add(t)
+        return out
+
     def _build_set_ramp_section(self, cfg, key, uns_color="#888888",
                                 fallback_var=None, by="set",
-                                only_samples=None, bars_option=False):
+                                only_samples=None, bars_option=False,
+                                legend_option=True):
         """Controles de "Set + variable — one ramp per set": la variable, el
         rango (de cada set o común) y una lista desplegable con una fila por
         set (Unassigned incluido) donde se decide QUÉ sets llevan rampa
@@ -38957,84 +41014,124 @@ class MainWindow(QMainWindow):
         rrow.addWidget(rb_sh)
         rrow.addStretch()
         lay.addLayout(rrow)
-        # 2026-10-08 (Guillermo): el MISMO par de colores para todas las
-        # muestras — solo cambia la escala de cada barra. Y, en el
-        # side-by-side, las barras debajo de cada concordia.
-        _same_chk = None
+        # 2026-10-08 (Guillermo): los MISMOS colores para todas las muestras
+        # — solo cambia la escala de cada barra. 2026-12-30 (punto 4): además
+        # del par a elegir, las paletas conocidas de "Variable", y también en
+        # la rampa por set. Primera opción: cada una con su color.
         _same_c0, _same_c1 = [srcfg.get("c0")], [srcfg.get("c1")]
         _bars_combo = None
-        if _smp:
-            _sr_row = QHBoxLayout()
-            _sr_row.setSpacing(8)
-            _same_chk = QCheckBox("Same colors for every sample")
-            _same_chk.setStyleSheet("QCheckBox { font-size: 12px; }")
-            _same_chk.setToolTip(
-                "Every sample uses the same light → full colors; only each "
-                "bar's scale (its own range) changes.")
-            _same_chk.setChecked(bool(srcfg.get("same_color")))
-            _sb0 = self._color_swatch_button(
-                _same_c0, lambda: self._tint_hex(_same_c1[0]
-                                                 or THEME["accent"]),
-                "All samples — light color",
-                "The light end of every sample's ramp (lowest values). "
-                "Reset = a light tint of the full color.")
-            _sb1 = self._color_swatch_button(
-                _same_c1, THEME["accent"], "All samples — full color",
-                "The full-color end of every sample's ramp (highest "
-                "values).", on_change=_sb0.repaint_swatch)
-            _sl0, _sl1 = QLabel("low"), QLabel("high")
-            for _l in (_sl0, _sl1):
-                _l.setStyleSheet(_qss)
-            for _w in (_same_chk, _sl0, _sb0, _sl1, _sb1):
-                _sr_row.addWidget(_w)
-            _sr_row.addStretch()
-            lay.addLayout(_sr_row)
-            def _sync_same(*_a):
-                for _x in (_sl0, _sb0, _sl1, _sb1):
-                    _x.setEnabled(_same_chk.isChecked())
-            _same_chk.toggled.connect(_sync_same)
-            _sync_same()
-            if bars_option:
-                _br = QHBoxLayout()
-                _br.setSpacing(6)
-                _bl = QLabel("Color bars")
-                _bl.setStyleSheet(_qss)
-                _bars_combo = QComboBox()
-                self._apply_combo_style(_bars_combo, font_size=12)
-                _bars_combo.addItem("In a row, right of the plot", "right")
-                _bars_combo.addItem("Under each concordia (small)", "under")
-                _bars_combo.setToolTip(
-                    "Under each concordia: a small horizontal bar below its "
-                    "name, with its minimum and maximum; the variable is "
-                    "named once, left of the row.")
-                _bars_combo.setCurrentIndex(
-                    1 if srcfg.get("bars") == "under" else 0)
-                _br.addWidget(_bl)
-                _br.addWidget(_bars_combo)
-                _br.addStretch()
-                lay.addLayout(_br)
-            # 2026-10-08 (Guillermo): con el mismo rango y los mismos colores
-            # todas las barras serían iguales → UNA sola, y se dice aquí.
-            _one_note = QLabel(
-                "Same range and same colors for every sample: one color bar "
-                "describes them all.")
-            _one_note.setWordWrap(True)
-            _one_note.setStyleSheet(_HINT_QSS)
-            lay.addWidget(_one_note)
+        _cr = QHBoxLayout()
+        _cr.setSpacing(6)
+        _ccl = QLabel("Colors")
+        _ccl.setStyleSheet(_qss)
+        _col_combo = QComboBox()
+        _col_combo.setMinimumWidth(190)
+        self._apply_combo_style(_col_combo, font_size=12)
+        _col_combo.addItem(f"Each {_gw}'s own color", "own")
+        for _cid, _clbl in self._RAMP_CMAPS:
+            _col_combo.addItem(_clbl, _cid)
+        _col_combo.setToolTip(
+            f"Each {_gw}'s own color: from a light tint to that {_gw}'s "
+            f"color. Any other choice paints every {_gw} with the same "
+            "colors; only each bar's scale (its own range) changes.")
+        _col_combo.setCurrentIndex(max(0, _col_combo.findData(
+            (srcfg.get("cmap") or "custom2") if srcfg.get("same_color")
+            else "own")))
+        _rev_chk = QCheckBox("Reversed")
+        _rev_chk.setStyleSheet("QCheckBox { font-size: 12px; }")
+        _rev_chk.setChecked(bool(srcfg.get("reversed")))
+        for _w in (_ccl, _col_combo, _rev_chk):
+            _cr.addWidget(_w)
+        _cr.addStretch()
+        lay.addLayout(_cr)
+        _pair_box = QWidget()
+        _pair_box.setStyleSheet("background: transparent;")
+        _sr_row = QHBoxLayout(_pair_box)
+        _sr_row.setContentsMargins(0, 0, 0, 0)
+        _sr_row.setSpacing(8)
+        _sb0 = self._color_swatch_button(
+            _same_c0, lambda: self._tint_hex(_same_c1[0] or THEME["accent"]),
+            f"All {_gw}s — light color",
+            f"The light end of every {_gw}'s ramp (lowest values). "
+            "Reset = a light tint of the full color.")
+        _sb1 = self._color_swatch_button(
+            _same_c1, THEME["accent"], f"All {_gw}s — full color",
+            f"The full-color end of every {_gw}'s ramp (highest values).",
+            on_change=_sb0.repaint_swatch)
+        for _t, _b in (("low", _sb0), ("high", _sb1)):
+            _l = QLabel(_t)
+            _l.setStyleSheet(_qss)
+            _sr_row.addWidget(_l)
+            _sr_row.addWidget(_b)
+        _sr_row.addStretch()
+        lay.addWidget(_pair_box)
 
-            def _sync_one_bar(*_a):
-                one = _same_chk.isChecked() and rb_sh.isChecked()
-                _one_note.setVisible(one)
-                if _bars_combo is not None:
-                    _bars_combo.setItemText(
-                        0, "Right of the plot" if one
-                        else "In a row, right of the plot")
-                    _bars_combo.setItemText(
-                        1, "Below the plot" if one
-                        else "Under each concordia (small)")
-            _same_chk.toggled.connect(_sync_one_bar)
-            rb_sh.toggled.connect(_sync_one_bar)
-            _sync_one_bar()
+        def _is_same():
+            return _col_combo.currentData() != "own"
+
+        def _sync_same(*_a):
+            _c = _col_combo.currentData()
+            _pair_box.setVisible(_c == "custom2")
+            _rev_chk.setVisible(_c not in ("own", "custom2"))
+        _col_combo.currentIndexChanged.connect(_sync_same)
+        _sync_same()
+        if bars_option:
+            _br = QHBoxLayout()
+            _br.setSpacing(6)
+            _bl = QLabel("Color bars")
+            _bl.setStyleSheet(_qss)
+            _bars_combo = QComboBox()
+            self._apply_combo_style(_bars_combo, font_size=12)
+            _bars_combo.addItem("In a row, right of the plot", "right")
+            _near = ("Beside each row (small)" if bars_option == "rows"
+                     else "Under each concordia (small)")
+            _bars_combo.addItem(_near, "under")
+            _bars_combo.setToolTip(
+                (_near.replace(" (small)", ": ")
+                 + "small horizontal bars, one for each set that sample has, "
+                 "with the set's name, its minimum and its maximum; the "
+                 "variable is named once.") if not _smp else
+                "Under each concordia: a small horizontal bar below its "
+                "name, with its minimum and maximum; the variable is "
+                "named once, left of the row.")
+            _bars_combo.setCurrentIndex(
+                1 if srcfg.get("bars") == "under" else 0)
+            _br.addWidget(_bl)
+            _br.addWidget(_bars_combo)
+            _br.addStretch()
+            lay.addLayout(_br)
+        # 2026-12-31 (Guillermo): los nombres de los sets también en la
+        # leyenda, si se quiere — útil con uno o dos; con muchos estorba.
+        _leg_chk = None
+        if legend_option and not _smp:
+            _leg_chk = QCheckBox("List the sets in the legend")
+            _leg_chk.setStyleSheet("QCheckBox { font-size: 12px; }")
+            _leg_chk.setToolTip(self._SET_LEGEND_TIP)
+            _leg_chk.setChecked(bool(srcfg.get("in_legend")))
+            _leg_chk.clicked.connect(
+                lambda _on, _c=_leg_chk: self._p5s_legend_on(_c))
+            lay.addWidget(_leg_chk)
+        # 2026-10-08 (Guillermo): con el mismo rango y los mismos colores
+        # todas las barras serían iguales → UNA sola, y se dice aquí.
+        _one_note = QLabel(
+            f"Same range and same colors for every {_gw}: one color bar "
+            "describes them all.")
+        _one_note.setWordWrap(True)
+        _one_note.setStyleSheet(_HINT_QSS)
+        lay.addWidget(_one_note)
+
+        def _sync_one_bar(*_a):
+            one = _is_same() and rb_sh.isChecked()
+            _one_note.setVisible(one)
+            if _bars_combo is not None:
+                _bars_combo.setItemText(
+                    0, "Right of the plot" if one
+                    else "In a row, right of the plot")
+                _bars_combo.setItemText(
+                    1, "Below the plot" if one else _near)
+        _col_combo.currentIndexChanged.connect(_sync_one_bar)
+        rb_sh.toggled.connect(_sync_one_bar)
+        _sync_one_bar()
         # La lista: una fila por set (orden de Manage Sets) + Unassigned —
         # o, con la rampa por muestra, una por muestra ACTIVA (orden de
         # Projects & Samples) con su color de identidad.
@@ -39110,12 +41207,12 @@ class MainWindow(QMainWindow):
 
             def _sync_row(_on=None, _w=(lo_l, b0, hi_l, b1), _c=chk):
                 # (con el color común, los pares propios no deciden nada)
-                _own = not (_same_chk is not None and _same_chk.isChecked())
+                _own = not _is_same()
                 for _x in _w:
                     _x.setEnabled(_c.isChecked() and _own)
             chk.toggled.connect(_sync_row)
-            if _same_chk is not None:
-                _same_chk.toggled.connect(_sync_row)
+            _col_combo.currentIndexChanged.connect(
+                lambda _i, _f=_sync_row: _f())
             _sync_row()
             ct_l.addWidget(rw)
             rows.append((skey, chk, s0, s1))
@@ -39141,22 +41238,28 @@ class MainWindow(QMainWindow):
             for k, v in ((srcfg.get(_ek) or {}).items()):
                 sets_out.setdefault(k, v)
             out[_ek] = sets_out
+            out["same_color"] = _is_same()
+            if _is_same():
+                out["cmap"] = _col_combo.currentData()
+            out["reversed"] = _rev_chk.isChecked()
+            if _same_c0[0]:
+                out["c0"] = _same_c0[0]
+            if _same_c1[0]:
+                out["c1"] = _same_c1[0]
             if _smp:
                 out["by"] = "sample"
-                out["same_color"] = bool(_same_chk.isChecked())
-                if _same_c0[0]:
-                    out["c0"] = _same_c0[0]
-                if _same_c1[0]:
-                    out["c1"] = _same_c1[0]
-                if _bars_combo is not None:
-                    out["bars"] = _bars_combo.currentData()
-                elif srcfg.get("bars"):
-                    out["bars"] = srcfg.get("bars")
+            if _leg_chk is not None:
+                out["in_legend"] = _leg_chk.isChecked()
+            if _bars_combo is not None:
+                out["bars"] = _bars_combo.currentData()
+            elif srcfg.get("bars"):
+                out["bars"] = srcfg.get("bars")
             return out
         return box, read
 
     def _add_set_ramp_option(self, dlg, rbs, grp, lay, cfg, key,
-                             fallback_var=None, uns_color=None, by="set"):
+                             fallback_var=None, uns_color=None, by="set",
+                             legend_option=True):
         """Añade "Set + variable — one ramp per set" al FINAL de un bloque
         "Color by" ya armado (2026-09-29): el radio (id 5 en `grp`) y, justo
         debajo, sus controles. Devuelve (radio, caja, read). Cada diálogo sólo
@@ -39185,7 +41288,7 @@ class MainWindow(QMainWindow):
         box, box_l = self._dlg_indent()
         w, read = self._build_set_ramp_section(
             cfg, key, uns_color=uns_color or self._SET_RAMP_UNS_COLOR,
-            fallback_var=fallback_var, by=by)
+            fallback_var=fallback_var, by=by, legend_option=legend_option)
         box_l.addWidget(w)
         lay.addWidget(rb)
         lay.addWidget(box)
@@ -39545,7 +41648,7 @@ class MainWindow(QMainWindow):
         def read():
             def _f(e):
                 try:
-                    return float(e.text().strip())
+                    return _typed_float(e.text())
                 except (ValueError, TypeError):
                     return None
             out = {"on": on_chk.isChecked(),
@@ -39714,6 +41817,7 @@ class MainWindow(QMainWindow):
         # únicamente QUÉ MUESTRAS; ya no fuerza el color por set.
         _cmode, _rcfg, _cls_thr, _cls_defs = self._biv_color_plan(cfg)
         marker_by = self._biv_marker_by(cfg)
+        _biv_sets = set()                 # sets con puntos dibujados
         symb = (marker_by if marker_by in _MARKER_BY_TEXTURE
                 or marker_by == "combo" else "none")
         # 2026-10-26 (Guillermo): con "Use these colors" de las combinaciones
@@ -39868,6 +41972,8 @@ class MainWindow(QMainWindow):
             _sub = txt if (_cmb is not None and not small) else None
             mk = self._biv_marker_for(marker_by, sn, s, tex_mk, _ss, _smm,
                                       _base_mk)
+            if not entry["excluded_from_mean"]:
+                _biv_sets.add(s)
             if entry["excluded_from_mean"]:
                 n_excl_total += 1
                 if show_excluded:
@@ -40185,6 +42291,18 @@ class MainWindow(QMainWindow):
                         "sample", sn, None, None, _ss, _smm, _base_mk),
                     linestyle="none", mfc="#1a2a3a", mec="#222222", mew=0.4,
                     markersize=6, label=sn))
+        # 2027-01-01: la forma codifica el SET y el color no → sus claves
+        # (Tectonic y Ti ya las tenían).
+        if marker_by == "set" and _cmode != "set":
+            _sets_drawn = [s_["name"] for s_ in
+                           self.projects[self.current_project].get("sets") or []
+                           if s_.get("name") in _biv_sets]
+            if any(self._get_set_marker(st) for st in _sets_drawn):
+                for st in _sets_drawn:
+                    handles.append(Line2D(
+                        [0], [0], marker=(self._get_set_marker(st) or _base_mk),
+                        linestyle="none", mfc="#1a2a3a", mec="#222222",
+                        mew=0.4, markersize=6, label=st))
         if tex_header is not None and not _cmb_colors:
             for tex_name, mk in marker_map.items():
                 if tex_name in tex_present:
@@ -40206,6 +42324,10 @@ class MainWindow(QMainWindow):
             handles.append(Line2D([0], [0], marker="o", linestyle="none",
                                   mfc="none", mec="#d62728", mew=1.6, ms=8,
                                   label="Trace outlier (Halpin)"))
+        if _sr_bars:
+            handles = self._ramp_set_handles(
+                _rcfg, _sr_bars, [h.get_label() for h in handles]
+            ) + list(handles)
         if handles and (not in_stack or stack_pos[0] == 0):
             ax.legend(handles=handles, fontsize=8, loc="best", framealpha=0.9)
 
@@ -40219,7 +42341,18 @@ class MainWindow(QMainWindow):
             cfg, "biv_style", variant_override=f"{x_id}|{y_id}")
         _st = self._p5_style("biv_style")
         if in_stack and _st:
+            # 2026-12-30 (Guillermo, puntos 7 y 8): `_p5_style` da la vista del
+            # combo Y, no la de ESTE sub-eje. El rango Y de cada variable se
+            # guardaba y nadie lo leía; y el de la variable del combo se
+            # aplicaba a TODOS (600–1000 °C sobre Ti ppm o Hf = en blanco).
             _st = dict(_st)
+            _own = ((_st.get("views") or {}).get(ax._zirclock_view_key) or {})
+            for _k in ("xmin", "xmax", "ymin", "ymax", "ylabel",
+                       "ytick_step"):
+                _st[_k] = _own.get(_k)
+            for _k in ("log_format", "log_minor_labels"):
+                if _k in _own:
+                    _st[_k] = _own[_k]
             if stack_pos[0] > 0:
                 _st["legend_show"] = False
                 _st.pop("title", None)
@@ -40529,7 +42662,7 @@ class MainWindow(QMainWindow):
         excl_check = QCheckBox("Show excluded analyses (grey, hollow)")
         excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         excl_check.setToolTip(
-            "Analyses excluded from the U-Pb weighted mean in Panel 4. Their "
+            "Analyses excluded from the U-Pb weighted mean. Their "
             "chemistry is still valid, so they are shown by default as grey "
             "hollow markers (informative only).\nOff: they are hidden.")
         excl_check.setChecked(bool(show_excl_i))
@@ -40614,6 +42747,8 @@ class MainWindow(QMainWindow):
         _cb_note.hide()
         _one_box, _one_read = self._single_color_row(
             cfg, "biv_single_color", "every point")
+        _setleg, _setleg_read = self._set_legend_check(cfg, "biv_set_legend")
+        _set_l.addWidget(_setleg)
         for _w_ in (_rb_c[4], _one_box, _rb_c[0], _smp_box, _rb_c[1],
                     _set_box, _rb_c[2], _rb_c[3], _var_box, _cb_note):
             _cb_l.addWidget(_w_)
@@ -40717,7 +42852,14 @@ class MainWindow(QMainWindow):
                 _stk_work.pop(k)
                 _stk_rebuild()
 
+        def _yr_sync():
+            """Las filas "Y range" de abajo siguen a esta lista (2026-12-30)."""
+            if _yr_hook:
+                _yr_hook[0]()
+        _yr_hook = []
+
         def _stk_rebuild():
+            _yr_sync()
             while _stk_vl.count():
                 _it = _stk_vl.takeAt(0)
                 _w = _it.widget()
@@ -40744,8 +42886,8 @@ class MainWindow(QMainWindow):
                 if _ci >= 0:
                     _cb.setCurrentIndex(_ci)
                 _cb.currentIndexChanged.connect(
-                    lambda _x, _k=_i, _c=_cb: _stk_work.__setitem__(
-                        _k, _c.currentData()))
+                    lambda _x, _k=_i, _c=_cb: (_stk_work.__setitem__(
+                        _k, _c.currentData()), _yr_sync()))
                 _rl.addWidget(_cb)
                 for _txt, _tip, _fn in (
                         ("↑", "Move up (top sub-plot first)",
@@ -40820,7 +42962,7 @@ class MainWindow(QMainWindow):
             if t in ("", "auto"):
                 return None
             try:
-                return float(t)
+                return _typed_float(t)
             except ValueError:
                 return None
 
@@ -40912,23 +43054,55 @@ class MainWindow(QMainWindow):
 
         # Y range: en modo sencillo un solo par (vista actual); en apilado, una
         # fila por sub-eje (cada uno su vista). El X es compartido por sharex.
+        # 2026-12-30: las filas se rehacen al cambiar la lista de arriba (antes
+        # seguían siendo las de cuando se abrió el diálogo); lo ya tecleado se
+        # conserva por variable.
         _y_edits = {}     # vk -> (e_lo, e_hi)
-        if _stk_on_now:
-            _ylab = QLabel("Y range per sub-plot:")
-            _ylab.setStyleSheet(
-                "color:#4a6a8a; font-size:11px; background:transparent;")
-            sc_l.addWidget(_ylab)
-            for _lbl, _vk in _pair_vks:
+        _y_typed = {}     # vk -> (texto, texto) de las filas que se quitaron
+        _yr_holder = QWidget()
+        _yr_holder.setStyleSheet("background: transparent;")
+        _yr_l = QVBoxLayout(_yr_holder)
+        _yr_l.setContentsMargins(0, 0, 0, 0)
+        _yr_l.setSpacing(2)
+        sc_l.addWidget(_yr_holder)
+
+        def _yr_rebuild():
+            for _vk, (_a, _b) in _y_edits.items():
+                _y_typed[_vk] = (_a.text(), _b.text())
+            _y_edits.clear()
+            while _yr_l.count():
+                _w = _yr_l.takeAt(0).widget()
+                if _w is not None:
+                    _w.setParent(None)          # gotcha §3
+                    _w.deleteLater()
+            _ys = [y for y in _stk_work if y]
+            _on = stk_check.isChecked() and len(_ys) >= 2
+            if _on:
+                _ylab = QLabel("Y range per sub-plot:")
+                _ylab.setStyleSheet(
+                    "color:#4a6a8a; font-size:11px; background:transparent;")
+                _yr_l.addWidget(_ylab)
+                _rows = [(f"  {_cat_now.get(_y, _y)}:", _p5_view_key_for(
+                    cfg, "biv_style", variant_override=f"{_xid_now}|{_y}"),
+                    150) for _y in dict.fromkeys(_ys)]
+            else:
+                _rows = [("Y range:", self._p5_view_key("biv_style"), 64)]
+            for _lbl, _vk, _cw in _rows:
                 _r = _rng_of(_vk)
-                _yrow, _ylo, _yhi = _mk_lim_pair(
-                    f"  {_lbl}:", _r["ymin"], _r["ymax"], cap_w=150)
-                sc_l.addLayout(_yrow)
+                _rowl, _ylo, _yhi = _mk_lim_pair(
+                    _lbl, _r["ymin"], _r["ymax"], cap_w=_cw)
+                if _vk in _y_typed:
+                    _ylo.setText(_y_typed[_vk][0])
+                    _yhi.setText(_y_typed[_vk][1])
+                _rw = QWidget()
+                _rw.setStyleSheet("background: transparent;")
+                _rw.setLayout(_rowl)
+                _yr_l.addWidget(_rw)
                 _y_edits[_vk] = (_ylo, _yhi)
-        else:
-            _yrow, _ylo, _yhi = _mk_lim_pair(
-                "Y range:", _rtop["ymin"], _rtop["ymax"])
-            sc_l.addLayout(_yrow)
-            _y_edits[_top_vk] = (_ylo, _yhi)
+
+        _yr_rebuild()
+        _yr_hook.append(_yr_rebuild)
+        stk_check.toggled.connect(lambda _on: _yr_rebuild())
         outer.addWidget(sc_sub)
 
         # §7.12 v2b-2: marcar los outliers de traza de Halpin (anillo rojo).
@@ -40945,7 +43119,7 @@ class MainWindow(QMainWindow):
             "Rings (red) the cluster grains flagged as trace-element outliers by\n"
             "the Halpin diagnostic — when the plotted X or Y axis is one of the\n"
             "chosen ratios and the grain is an outlier in it. Requires Halpin +\n"
-            "'Report trace-element coherence' (Panel 4 → U-Pb → §8). Off: no rings.")
+            "'Report trace-element coherence' (U-Pb ▸ Halpin method). Off: no rings.")
         htr_check.setChecked(bool(cfg.get("biv_show_halpin_trace", False)))
         hd_l.addWidget(htr_check)
         outer.addWidget(hd_sub)
@@ -41013,6 +43187,7 @@ class MainWindow(QMainWindow):
                                    5: "set_ramp",
                                    6: "sample_ramp"}[_cb_grp.checkedId()]
             cfg["biv_set_ramp"] = _sr_read()
+            cfg["biv_set_legend"] = _setleg_read()
             cfg["biv_sample_ramp"] = _smr_read()
             cfg["biv_single_color"] = _one_read()
             cfg["biv_marker_by"] = {0: "same", 1: "sample", 2: "set",
@@ -41031,7 +43206,8 @@ class MainWindow(QMainWindow):
                 # una cadena reventaría el plot. Vacío o "auto" → default.
                 _t = (_e.text() or "").strip()
                 try:
-                    _bs[_k] = None if _t.lower() in ("", "auto") else float(_t)
+                    _bs[_k] = (None if _t.lower() in ("", "auto")
+                               else _style_clamp(_k, _typed_float(_t)))
                 except ValueError:
                     _bs[_k] = None
             if _ss_w is not None:      # sin muestras activas no hay nada que
@@ -41115,7 +43291,7 @@ class MainWindow(QMainWindow):
         plot_btn = QPushButton("📊  Plot it!")
         plot_btn.setObjectName("actionBtn")
         plot_btn.setToolTip("Generate the tectonic discrimination diagram from "
-                            "the latest Panel 4 calculation")
+                            "the latest calculation (Table 2)")
         # §31 Fase 2: el estilo primario vive en el QSS global (#actionBtn).
         plot_btn.clicked.connect(self._update_tect_plot)
         action_bar.addWidget(plot_btn)
@@ -41794,6 +43970,10 @@ class MainWindow(QMainWindow):
             legend_handles.append(Line2D(
                 [0], [0], marker=_bmk, linestyle="none", mfc="none",
                 mec="#999999", markersize=6, label="Excluded"))
+        if _sr_bars:
+            legend_handles = self._ramp_set_handles(
+                _rcfg, _sr_bars, [h.get_label() for h in legend_handles]
+            ) + list(legend_handles)
         if legend_handles:
             ax.legend(handles=legend_handles, fontsize=8, loc="best",
                       framealpha=0.9)
@@ -41935,7 +44115,7 @@ class MainWindow(QMainWindow):
         excl_check = QCheckBox("Show excluded analyses (grey, hollow)")
         excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         excl_check.setToolTip(
-            "Analyses excluded by the Panel 4 weighted-mean filter. On: drawn as\n"
+            "Analyses excluded by hand or in U-Pb ▸ Age discrimination. On: drawn as\n"
             "grey hollow markers (informative only). Off: hidden.")
         excl_check.setChecked(bool(show_excl_i))
         _ex_row = QHBoxLayout()
@@ -42014,6 +44194,7 @@ class MainWindow(QMainWindow):
             _cb, _rc, _ssr = _cb_api["read"]()
             cfg["tect_color_by"] = _cb
             cfg["tect_single_color"] = _cb_api["single_read"]()
+            cfg["tect_set_legend"] = _cb_api["set_legend_read"]()
             cfg["tect_marker_by"] = _mk.pop("marker_by")
             _cmbr = _mk.pop("combo", None)                          # M17
             if _cmbr is not None:
@@ -42101,6 +44282,14 @@ class MainWindow(QMainWindow):
                "Its color and grains\nare set here, apart from the single "
                "concordia.", Qt.ItemDataRole.ToolTipRole)
         self._concordia_space_combo.addItem("Tera-Wasserburg")
+        # 2026-12-31 (lista de Guillermo, N11).
+        self._concordia_space_combo.addItem("Stacked Tera-Wasserburg")
+        self._concordia_space_combo.setItemData(
+            3, "One Tera-Wasserburg concordia per sample, one above the other "
+               "and sharing\nthe X axis: in this diagram the age runs along X, "
+               "so the same horizontal\nposition is the same age in every row. "
+               "It uses the samples, colors and\nellipses of the "
+               "side-by-side.", Qt.ItemDataRole.ToolTipRole)
         self._concordia_space_combo.setToolTip(
             "Concordia space. Wetherill: 207Pb/235U vs 206Pb/238U.\n"
             "Tera-Wasserburg: 238U/206Pb vs 207Pb/206Pb (better for young /\n"
@@ -42304,6 +44493,7 @@ class MainWindow(QMainWindow):
             ("7_35",      "²⁰⁷Pb/²³⁵U"),
             ("7_6",       "²⁰⁷Pb/²⁰⁶Pb"),
             ("concordia", "Concordia age"),
+            ("pbc",       "²⁰⁶Pb/²³⁸U, common-Pb corrected"),
         ]
         self._wmean_age_label = QLabel("—", tab)
         self._wmean_age_label.hide()
@@ -42312,11 +44502,11 @@ class MainWindow(QMainWindow):
             " background: transparent;"
         )
         self._wmean_age_label.setToolTip(
-            "Age system plotted and averaged. Defined in Panel 4 → U-Pb\n"
-            "settings → Weighted mean. Read-only here so the chart matches\n"
+            "Age system plotted and averaged. Chosen in this diagram's\n"
+            "Settings ▸ Content ▸ 2 · Age. Read-only here so the chart matches\n"
             "Table 2 exactly."
         )
-        _age_hint = QLabel("(set in Panel 4)")
+        _age_hint = QLabel("(set in Settings)")
         _age_hint.setStyleSheet(
             "color: #6E6E73; font-size: 11px; "
             " background: transparent;"
@@ -42539,7 +44729,7 @@ class MainWindow(QMainWindow):
             if not sample_name:
                 self.statusBar().showMessage(
                     "Weighted mean: no active sample to plot. Activate a "
-                    "sample in Panel 1.",
+                    "sample in Projects & Samples.",
                     5000,
                 )
                 return
@@ -42671,7 +44861,7 @@ class MainWindow(QMainWindow):
             if n_excluded > 0:
                 self.statusBar().showMessage(
                     f"Weighted mean: all {n_excluded} analysis(es) are excluded "
-                    "by the Panel 4 filter — nothing to plot.",
+                    "from the mean — nothing to plot.",
                     6000,
                 )
             else:
@@ -42685,6 +44875,8 @@ class MainWindow(QMainWindow):
         # ── Status bar ───────────────────────────────────────────────────────
         # §13 item 6: n = usados/total (global) cuando hay descartes; n = N si no.
         # usados = en la media (n_mean); total = candidatos con edad válida.
+        # (Los que se dibujan sin promediarse los descuenta el builder.)
+        n_mean = getattr(self, "_wmean_n_used", n_mean)
         _n_total = n_mean + n_excluded
         if n_excluded > 0:
             msg = f"Weighted mean ({age_label}): n = {n_mean}/{_n_total} in mean"
@@ -42698,7 +44890,8 @@ class MainWindow(QMainWindow):
                 band = (wmean_result["sigma_ext_2se"]
                         if wmean_result["overdispersed"]
                         else wmean_result["sigma_int_2se"])
-                msg += f" · mean = {wmean_result['mean']:.1f} ± {band:.1f} Ma"
+                msg += (" · mean = "
+                        f"{self._age_pm(wmean_result['mean'], band)}")
                 if wmean_result["mswd"] is not None:
                     msg += f" · MSWD = {wmean_result['mswd']:.2f}"
                 if wmean_result["overdispersed"]:
@@ -42827,8 +45020,8 @@ class MainWindow(QMainWindow):
             _wm_rb_per.setEnabled(False)
             _wm_rb_per.setToolTip(
                 "The weighted mean is global (no per-sample drill-down). "
-                "Group it by sample or set in U-Pb ▸ Calculations ▸ Weighted "
-                "mean to enable this.")
+                "Group it by sample or set in U-Pb ▸ U-Pb ages ▸ "
+                "Group mean ages by, to enable this.")
         else:
             _wm_rb_per.setToolTip("Plot a single sample's analyses.")
         (_wm_rb_all if _wm_mode_i == 1 else _wm_rb_per).setChecked(True)
@@ -42876,12 +45069,17 @@ class MainWindow(QMainWindow):
             _wm_age_rbs.append(_rb)
         _wm_age_rbs[0].setToolTip(
             "²⁰⁶Pb/²³⁸U below the cutoff, ²⁰⁷Pb/²⁰⁶Pb above it (Spencer et "
-            "al. 2016; the cutoff is set in Calculations ▸ U-Pb).")
+            "al. 2016; the cutoff is set in U-Pb, left rail).")
         _ci = _wm_age_ids.index("concordia")
         if not _wm_conc_ok:
             _wm_age_rbs[_ci].setEnabled(False)
             _wm_age_rbs[_ci].setToolTip(
                 "Turn on 'Concordia age' in U-Pb ▸ U-Pb ages.")
+        _pi_ = _wm_age_ids.index("pbc")                           # N5
+        if not _p4cfg.get("pbc_enabled", False):
+            _wm_age_rbs[_pi_].setEnabled(False)
+            _wm_age_rbs[_pi_].setToolTip(
+                "Turn on the common-Pb correction in U-Pb.")
         _sel = (_ci if _wm_hal else
                 (_wm_age_ids.index(_wm_age_cur)
                  if _wm_age_cur in _wm_age_ids else 0))
@@ -42895,6 +45093,8 @@ class MainWindow(QMainWindow):
         if _wm_fell_back:
             # Ola 17 · L1: lo elegido quedó gris → se dice aquí (§92).
             _wm_fb = QLabel(
+                "The common-Pb correction is off in U-Pb, so the diagram "
+                "uses the Best age." if _wm_age_cur == "pbc" else
                 "'Concordia age' is off in U-Pb ▸ U-Pb ages, so the diagram "
                 "uses the Best age. Turn it on there to average concordia "
                 "ages.")
@@ -42903,8 +45103,8 @@ class MainWindow(QMainWindow):
                                  "background:transparent;")
             _wm_age_l.addWidget(_wm_fb)
         _wm_age_note = QLabel(
-            "Locked to the concordia age: the Halpin method (Calculations ▸ "
-            "U-Pb) dates on concordia ages." if _wm_hal else
+            "Locked to the concordia age: the Halpin method (U-Pb, left "
+            "rail) dates on concordia ages." if _wm_hal else
             "It also decides the outlier rejection and the ages in the "
             "Concordia legend. Results lists the mean of every U-Pb age; "
             "Age distribution has its own choice.")
@@ -43171,10 +45371,12 @@ class MainWindow(QMainWindow):
         _wm_set_row.addWidget(_wm_set_lbl, 1)
         _wm_set_row.addWidget(_wm_set_btn)
         _wm_set_l.addLayout(_wm_set_row)
+        _setleg, _setleg_read = self._set_legend_check(cfg, "wmean_set_legend")
+        _wm_set_l.addWidget(_setleg)
         _wm_smp_box, _wm_smp_l = _wm_indent()
         _wm_smp_lbl = QLabel("Each sample keeps the color it has in every "
                              "other plot. The group means are not affected: "
-                             "they follow the grouping set in Panel 4.")
+                             "they follow the grouping set in U-Pb ▸ U-Pb ages.")
         _wm_smp_lbl.setWordWrap(True)
         _wm_smp_lbl.setStyleSheet("color:#4a6a8a; font-size:11px; "
                                   "background:transparent;")
@@ -43184,7 +45386,7 @@ class MainWindow(QMainWindow):
             cfg, "wmean_ramp", "the bars", embedded=True,
             class_note="While classes are on, the classes ARE the color "
                        "groups: set and sample colors stop applying. The "
-                       "group means keep following Panel 4.")
+                       "group means keep their own grouping (U-Pb ▸ U-Pb ages).")
         _wm_var_l.addWidget(_wm_ramp_box)
         _wm_one_box, _wm_one_read = self._single_color_row(
             cfg, "wmean_single_color", "every bar")
@@ -43228,7 +45430,7 @@ class MainWindow(QMainWindow):
         # (grouping="none"). Decide barras separadas por muestra (hiatus) vs una
         # sola secuencia. Bar order (arriba) sigue controlando el ORDEN. Si Panel
         # 4 agrupa por muestra/set, este control no aplica (se atenúa).
-        _section("Global mean layout (when Panel 4 = None)")
+        _section("Global mean layout (when ages are not grouped)")
         gl_sub = QWidget(); gl_sub.setStyleSheet("background: transparent;")
         gl_layout = QVBoxLayout(gl_sub)
         gl_layout.setContentsMargins(8, 2, 0, 0); gl_layout.setSpacing(2)
@@ -43255,7 +45457,7 @@ class MainWindow(QMainWindow):
         rb_gl_single.setEnabled(_gl_applies)
         if not _gl_applies:
             _gl_note = QLabel(
-                "    (Panel 4 groups by sample/set → samples are always separated)"
+                "    (ages are grouped by sample/set → samples are always separated)"
             )
             _gl_note.setStyleSheet(
                 "color: #6E6E73; font-size: 11px; "
@@ -43276,10 +45478,10 @@ class MainWindow(QMainWindow):
         show_excl_check = QCheckBox("Show excluded analyses (grey, dashed)")
         show_excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         show_excl_check.setToolTip(
-            "Analyses excluded by the Panel 4 filter are never part of the mean.\n"
+            "Analyses excluded by hand or in U-Pb ▸ Age discrimination are never part of the mean.\n"
             "Off (default): they are hidden and the bars close up. On: they are\n"
             "shown in grey with a dashed whisker so you can see what was dropped.\n"
-            "The exclusion criterion is set in Panel 4 → U-Pb → Weighted mean."
+            "The exclusion criterion is set in U-Pb ▸ Age discrimination."
         )
         show_excl_check.setChecked(bool(show_excl_initial))
         excl_disp_layout.addWidget(show_excl_check)
@@ -43457,6 +45659,7 @@ class MainWindow(QMainWindow):
                                          _wm_cb_grp.checkedId()]
             cfg["wmean_ramp"] = _wm_ramp_read()
             cfg["wmean_set_ramp"] = _wm_sr_read()
+            cfg["wmean_set_legend"] = _setleg_read()
             cfg["wmean_sample_ramp"] = _wm_smr_read()
             cfg["wmean_single_color"] = _wm_one_read()
             _ws = cfg["wmean_style"]
@@ -43468,13 +45671,14 @@ class MainWindow(QMainWindow):
             _t = (_wm_bw.text() or "").strip()
             try:
                 _ws["bar_width"] = (None if _t.lower() in ("", "auto")
-                                    else max(0.1, min(1.0, float(_t))))
+                                    else max(0.1, min(1.0, _typed_float(_t))))
             except ValueError:
                 _ws["bar_width"] = None
             for _k, _e in _wm_edits.items():
                 _t = (_e.text() or "").strip()
                 try:
-                    _ws[_k] = None if _t.lower() in ("", "auto") else float(_t)
+                    _ws[_k] = (None if _t.lower() in ("", "auto")
+                               else _style_clamp(_k, _typed_float(_t)))
                 except ValueError:
                     _ws[_k] = None
 
@@ -43894,17 +46098,93 @@ class MainWindow(QMainWindow):
             drawn += 1
         return drawn
 
+    AGE_DECIMALS_CHOICES = ("auto", "0", "1", "2", "3")
+
+    def _age_dec(self, auto=1):
+        """N10 (2026-12-31): decimales con que se ESCRIBE una edad — los que
+        fijó el usuario (U-Pb ▸ U-Pb ages ▸ Decimals) o, en Auto, los que ese
+        sitio usaba (`auto`). Toda edad que se escriba pasa por aquí."""
+        proj = self.projects.get(self.current_project or "") or {}
+        v = str((proj.get("panel4_config") or {}).get("age_decimals", "auto"))
+        return int(v) if v in ("0", "1", "2", "3") else auto
+
+    @staticmethod
+    def _dec_nonzero(v, d):
+        """Decimales para que un ± que no es cero no se lea "± 0"."""
+        while d < 4 and v and round(abs(v), d) == 0:
+            d += 1
+        return d
+
+    # ── Tipo de error de SALIDA (2027-01-01, como el `oerr` de IsoplotR) ──
+    # El modelo, los cálculos y lo que se DIBUJA (barras, bandas, cajas) están
+    # siempre en ±2σ absoluto; aquí solo se decide cómo se ESCRIBE un error:
+    # Tabla 2, Results, leyendas y rótulos, .xlsx. Todo error que se escriba
+    # pasa por `_err_parts` o por quien la llama. Fuera, a propósito: el
+    # intervalo al 95 % de los interceptos de discordia (t de Student: su
+    # mitad NO es 1σ). El % es solo para edades: εHf cruza el cero y una T en
+    # °C no tiene cero natural.
+    def _err_out(self):
+        proj = self.projects.get(self.current_project or "") or {}
+        return _err_type_ok((proj.get("panel4_config") or {}).get(
+            "err_type_out"))
+
+    def _err_parts(self, t, e, pct=True):
+        """(valor, ¿es %?, sufijo) de un error `e` en ±2σ absoluto del dato
+        `t`. El sufijo " (1σ)" avisa de lo que no es la convención 2σ."""
+        ty = self._err_out()
+        k, suf = (0.5, " (1σ)") if ty.startswith("1") else (1.0, "")
+        if e is None:
+            return None, False, suf
+        if pct and ty.endswith("pct") and t:
+            return 100.0 * k * abs(e / t), True, suf
+        return k * e, False, suf
+
+    @staticmethod
+    def _fmt_pct(v):
+        """Un error en % con dos o tres cifras: 12, 1.3, 0.57, 0.046."""
+        return f"{v:.{0 if v >= 10 else 1 if v >= 1 else 2 if v >= 0.1 else 3}f}"
+
+    def _pm_txt(self, t, e, tfmt, efmt, unit="Ma", pct=True, sep=" ± ",
+                usep=" ", level=False):
+        """'1053 ± 12 Ma' · '1053 ± 6 Ma (1σ)' · '1053 Ma ± 1.1%'. `tfmt` y
+        `efmt` escriben el dato y el error (absoluto); con `level`, el nivel
+        se dice también cuando es 2σ."""
+        v, is_pct, suf = self._err_parts(t, e, pct)
+        suf = suf or (" (2σ)" if level else "")
+        u = f"{usep}{unit}" if unit else ""
+        if is_pct:
+            return f"{tfmt(t)}{u}{sep}{self._fmt_pct(v)}%{suf}"
+        return f"{tfmt(t)}{sep}{efmt(v)}{u}{suf}"
+
+    def _err_head(self, age=True):
+        """Para un encabezado: ("±2σ" o "±1σ", ¿en %?)."""
+        ty = self._err_out()
+        return "±" + ty[0] + "σ", bool(age and ty.endswith("pct"))
+
+    def _age_pm(self, t, e, auto=1, level=False):
+        """"8.63 ± 0.04 Ma", con el tipo de error de salida."""
+        d = self._age_dec(auto)
+        return self._pm_txt(t, e, lambda x: f"{x:.{d}f}",
+                            lambda x: f"{x:.{self._dec_nonzero(x, d)}f}",
+                            level=level)
+
     def _fmt_wmean_age_pm(self, mean, band):
         """'8.6 ± 0.2 Ma'. 2026-09-30 (Guillermo): SIEMPRE al menos un
         decimal, y dos si el primero es cero (8.05, no 8.1) — la leyenda es
         editable: quien quiera redondear, redondea. Media y banda comparten
         decimales; si la banda saldría en cero, se le dan los que necesite."""
+        fixed = self._age_dec(None)
+        if fixed is not None:               # N10: los que pidió el usuario
+            return (f"{mean:.{fixed}f} Ma" if band is None
+                    else self._age_pm(mean, band))
         d = self._age_decimals(mean)
         if band is None:
             return f"{mean:.{d}f} Ma"
-        while d < 3 and band > 0 and round(band, d) == 0:
+        _b, _pc, _sf = self._err_parts(mean, band)
+        while not _pc and d < 3 and _b > 0 and round(_b, d) == 0:
             d += 1
-        return f"{mean:.{d}f} ± {band:.{d}f} Ma"
+        return self._pm_txt(mean, band, lambda x: f"{x:.{d}f}",
+                            lambda x: f"{x:.{d}f}")
 
     @staticmethod
     def _age_decimals(v):
@@ -44176,8 +46456,19 @@ class MainWindow(QMainWindow):
         _sk_sets = self._wmean_skip_sets()
         n_age_skipped = sum(1 for p in points if not p.get("excluded")
                             and (p.get("set_name") or "") in _sk_sets)
-        n_used = sum(1 for p in points if not p.get("excluded")) - n_age_skipped
+        # 2026-12-22 (figura de Cerro Prieto): agrupando por set, los granos
+        # SIN set de una muestra ya clasificada tampoco se promedian (§108,
+        # §129) — el subtítulo decía "n = 16/18 in the mean" con una media de 9.
+        n_no_set = 0
+        if self._wmean_skip_unassigned(group_means):
+            _w_sets = self._samples_with_sets()
+            n_no_set = sum(1 for p in points if not p.get("excluded")
+                           and not (p.get("set_name") or "").strip()
+                           and p["sample_name"] in _w_sets)
+        n_used = (sum(1 for p in points if not p.get("excluded"))
+                  - n_age_skipped - n_no_set)
         n_total = n_used + n_excluded
+        self._wmean_n_used = n_used            # lo repite la barra de estado
         # Subtítulo en dos partes: el aviso de Halpin (§7.12, si aplica) + el
         # n=usados/total de la exclusión. Se unen con " · " en una línea.
         # 2026-10-24 (M2): sin medias el diagrama es solo de barras — ni línea
@@ -44192,6 +46483,8 @@ class MainWindow(QMainWindow):
             _sub_parts.append(halpin_note)
         if n_age_skipped and _means_on:
             _sub_parts.append(f"{n_age_skipped} not averaged (set)")
+        if n_no_set and _means_on:
+            _sub_parts.append(f"{n_no_set} not averaged (no set)")
         if n_excluded:
             _s = f"n = {n_used}/{n_total} in the mean" if _means_on else ""
             if n_excl_shown:
@@ -44202,9 +46495,9 @@ class MainWindow(QMainWindow):
         # Decisión de Guillermo (2026-07-17): el subtítulo SIGUE al título —
         # ocultar el título (Appearance ▸ Title ▸ Show) oculta también esta
         # línea gris (y su pad extra). No hay toggle propio.
-        _wsty0 = (((self.projects.get(self.current_project) or {})
-                   .get("panel5_config") or {}).get("wmean_style") or {})
-        if _wsty0.get("title_show", True) is False:
+        # 2026-12-22: el "Show" del título es de cada VISTA (§79, §148); leído
+        # del estilo plano, el título se iba y esta línea se quedaba.
+        if self._p5_style("wmean_style").get("title_show", True) is False:
             _sub_parts = []
         # §6-5: como inset de Concordia el chrome lo pone _render_wmean_inset
         # (título compacto con la media) → aquí ni título grande ni subtítulo.
@@ -44586,6 +46879,9 @@ class MainWindow(QMainWindow):
                 from matplotlib.lines import Line2D
                 handles.append(Line2D([], [], color="#1a4aaa", linewidth=1.3,
                                       label=_age_name))
+            handles = self._ramp_set_handles(
+                _wrcfg, _w_sr_bars, [h.get_label() for h in handles]
+            ) + handles
             _labs0 = [h.get_label() for h in handles]
             _add_undated(handles, _labs0)
             if handles:
@@ -44623,6 +46919,9 @@ class MainWindow(QMainWindow):
                 handles.append(Patch(facecolor=_c, edgecolor="#2a2a2a",
                                      label=_k))
                 labels.append(_k)
+            for _h in self._ramp_set_handles(_wrcfg, _w_sr_bars, labels):
+                handles.append(_h)
+                labels.append(_h.get_label())
             _add_undated(handles, labels)
             if handles:
                 # Con medias por set, una muestra sin sets se promedia por
@@ -44808,6 +47107,103 @@ class MainWindow(QMainWindow):
             ax.autoscale_view()
 
 
+    # 2026-12-30 (punto 9 de Guillermo): las elipses de los análisis excluidos
+    # van SIEMPRE al fondo y su aspecto es editable (Settings ▸ 2). Cada
+    # diagrama conserva su aspecto de siempre mientras no se toque.
+    _CONC_EXCL_COLOR = "#9aa6b2"
+
+    def _conc_excluded_style(self, cfg, sbs=False):
+        """{"color", "lw", "ls", "fill"} de las elipses excluidas; lo que no
+        se haya elegido, el valor de fábrica de ese diagrama."""
+        st = cfg.get("concordia_excluded_style") or {}
+        auto = ({"lw": cfg.get("concordia_ellipse_lw"), "ls": "dotted",
+                 "fill": cfg.get("concordia_ellipse_alpha")} if sbs
+                else {"lw": 0.8, "ls": "dashed", "fill": 0.0})
+        if auto["lw"] is None:
+            auto["lw"] = 0.6
+        if auto["fill"] is None:
+            auto["fill"] = 0.15
+        out = {"color": st.get("color") or self._CONC_EXCL_COLOR}
+        for k, v in auto.items():
+            out[k] = v if st.get(k) is None else st[k]
+        if out["ls"] == "dashed":
+            out["ls"] = (0, (4, 2))
+        return out
+
+    # N12 (2026-12-31, petición de Alexander Iriondo): el "tamaño" de una
+    # elipse ES su nivel de confianza, así que eso es lo que se elige (nunca
+    # un factor de escala, que dibujaría una incertidumbre falsa).
+    _conc_conf = 0.95
+    _conc_symbol = "ellipse"
+    CONC_CONF_LEVELS = (0.68, 0.90, 0.95, 0.99)
+
+    def _conc_read_symbol(self, cfg, center_default):
+        """Fija el nivel y el símbolo con que dibuja el builder en curso y
+        devuelve el tamaño del centro."""
+        try:
+            c = float(cfg.get("concordia_ellipse_conf") or 0.95)
+        except (TypeError, ValueError):
+            c = 0.95
+        self._conc_conf = c if c in self.CONC_CONF_LEVELS else 0.95
+        y = cfg.get("concordia_ellipse_symbol")
+        self._conc_symbol = y if y in ("cross", "center") else "ellipse"
+        try:
+            z = float(cfg.get("concordia_center_size") or 0)
+        except (TypeError, ValueError):
+            z = 0.0
+        if 0 < z <= 40:
+            return z
+        return max(center_default, 4.5) if self._conc_symbol == "center" \
+            else center_default
+
+    def _conc_cross(self, x, y, sx, sy, **kw):
+        """Cruz de error: ± del nivel elegido en CADA razón por separado (una
+        dimensión: 95 % = 1.96σ; la elipse conjunta llega a 2.45σ). No enseña
+        la correlación."""
+        from matplotlib.lines import Line2D
+        z = {0.68: 0.9945, 0.90: 1.6449, 0.95: 1.9600,
+             0.99: 2.5758}[self._conc_conf]
+        n = float("nan")
+        return Line2D([x - z * sx, x + z * sx, n, x, x],
+                      [y, y, n, y - z * sy, y + z * sy],
+                      marker="", solid_capstyle="butt", **kw)
+
+    def _conc_highlight(self, ax, ellipse):
+        """Halo de un análisis encendido: la forma de su elipse; con "Center
+        only", un aro alrededor del punto."""
+        if self._conc_symbol != "center":
+            self._hl_highlight_artist(ellipse, "patch", ax=ax)
+            return
+        from matplotlib.lines import Line2D
+        cx, cy = ellipse.center
+        self._hl_highlight_artist(
+            Line2D([cx], [cy], marker="o", linestyle="none",
+                   markersize=self._conc_ms, zorder=5), "line", ax=ax)
+
+    def _conc_draw_note(self, ax, cfg):
+        """"68% confidence ellipses", fuera del recuadro (arriba a la
+        derecha), donde no tapa ningún dato."""
+        if (not cfg.get("concordia_conf_note")
+                or self._conc_symbol == "center"
+                or getattr(self, "_concordia_inset_active", False)):
+            return
+        lv = f"{100 * self._conc_conf:.0f}%"
+        t = ax.text(1.0, 1.006,
+                    (f"error bars: {lv} confidence"
+                     if self._conc_symbol == "cross"
+                     else f"{lv} confidence ellipses"),
+                    transform=ax.transAxes, ha="right", va="bottom",
+                    fontsize=7.5, color="#555555", zorder=8)
+        t._p5_noedit = True
+        t._zirclock_conf_note = True
+        # Con un lienzo angosto el título centrado llega hasta la nota: sube
+        # un renglón. (`_conc_title_pad` lo leen los tres builders.)
+
+    def _conc_title_pad(self, cfg, pad):
+        """Separación título–marco: un renglón más si va la nota."""
+        return pad + (11 if cfg.get("concordia_conf_note")
+                      and self._conc_symbol != "center" else 0)
+
     def _conc_frame(self, all_pts, is_tw):
         """Encuadre de la concordia normal: automático (lo dibujado,
         excluidos mostrados incluidos) y, encima, la VENTANA elegida (rango
@@ -44827,9 +47223,9 @@ class MainWindow(QMainWindow):
             extent_x.append(p["x"])
             extent_y.append(p["y"])
             true_y.append(p["y"])
-            if p["has_uncertainty"]:
+            if p["has_uncertainty"] and self._conc_symbol != "center":
                 params = self._make_error_ellipse_params(
-                    p["sx"], p["sy"], p["rho"], confidence=0.95
+                    p["sx"], p["sy"], p["rho"], confidence=self._conc_conf
                 )
                 if params is not None:
                     width, height, _ang = params
@@ -44931,9 +47327,9 @@ class MainWindow(QMainWindow):
         boxes = []
         for p in pts:
             hx = hy = 0.0
-            if p.get("has_uncertainty"):
+            if p.get("has_uncertainty") and self._conc_symbol != "center":
                 _ep = self._make_error_ellipse_params(
-                    p["sx"], p["sy"], p["rho"], confidence=0.95)
+                    p["sx"], p["sy"], p["rho"], confidence=self._conc_conf)
                 if _ep is not None:
                     hx, hy = self._ellipse_half_extents(*_ep)
             boxes.append((p["x"] - hx, p["x"] + hx, p["y"] - hy, p["y"] + hy))
@@ -45127,8 +47523,8 @@ class MainWindow(QMainWindow):
             # No imposible matemáticamente pero patológico — saltar el dibujado.
             return None
 
-        chi2_lookup = {0.68: 2.279, 0.90: 4.605, 0.95: 5.991, 0.99: 9.210}
-        chi2 = chi2_lookup.get(confidence, 5.991)
+        # χ² con 2 grados de libertad (forma cerrada; 95 % → 5.991).
+        chi2 = {0.95: 5.991}.get(confidence, -2.0 * math.log(1.0 - confidence))
 
         # Covarianza off-diagonal
         cov_xy = rho * sigma_x * sigma_y
@@ -45355,6 +47751,375 @@ class MainWindow(QMainWindow):
                     y_hi if _set("ymax") else None)
         return None, None
 
+    def _sbs_draw_legend(self, ax, c, loc="lower right"):
+        """Leyenda de clases o de sets del side-by-side y del Tera-Wasserburg
+        apilado (`c` = lo que el builder ya contó)."""
+        _classes_on, _cls_defs, _cls_n = (c["classes_on"], c["cls_defs"],
+                                          c["cls_n"])
+        _color_by, _smpramp, _srcfg = c["color_by"], c["smpramp"], c["srcfg"]
+        _set_tot, _set_used = c["set_tot"], c["set_used"]
+        _uns_fill, _uns_edge = c["uns"]
+        if _classes_on:
+            # Leyenda de clases en orden ASCENDENTE ("No value" al final),
+            # aunque se hayan dibujado de la mayoritaria a la minoritaria.
+            _rank = {("No value" if ci is None else _cls_defs[ci][0]):
+                     (len(_cls_defs) if ci is None else ci)
+                     for ci in _cls_n}
+            _lh, _ll = ax.get_legend_handles_labels()
+            _pairs = sorted(zip(_lh, _ll), key=lambda hl: _rank.get(
+                hl[1].rsplit(" (n=", 1)[0], len(_rank) + 1))
+            if _pairs:
+                # Abajo a la derecha: a la derecha del pie de la última curva
+                # nunca hay nada. "best" no mira los textos y en un lienzo
+                # angosto la tiraba sobre los rótulos de las muestras.
+                ax.legend([h for h, _ in _pairs], [l for _, l in _pairs],
+                          fontsize=9, loc=loc, framealpha=0.9)
+        elif (_color_by in ("set", "set_ramp") and not _smpramp
+              and any(_set_tot)):
+            # (Con la rampa por muestra no hay leyenda de sets: el color ya
+            # no habla de ellos, y cada concordia lleva su nombre.)
+            # 2026-09-27 (decisión de Guillermo): leyenda de SETS, en el orden
+            # de Manage Sets y "Unassigned" al final. Sin ningún set no hace
+            # falta (todo es del mismo gris). Mismo sitio que la de clases.
+            from matplotlib.lines import Line2D
+            _order = [s_.get("name") for s_ in
+                      (self.projects[self.current_project].get("sets") or [])]
+            _names = ([n for n in _order if n in _set_tot]
+                      + sorted(n for n in _set_tot
+                               if n and n not in _order))
+            if "" in _set_tot:
+                _names.append("")
+            if _color_by == "set_ramp":
+                # Los sets con rampa los cuenta su barra; en la leyenda,
+                # solo los que conservan su color simple.
+                _names = [n for n in _names
+                          if not self._set_ramp_entry(_srcfg, n)["on"]]
+            _hs, _ls = [], []
+            for _nm in _names:
+                _u, _t = _set_used.get(_nm, 0), _set_tot.get(_nm, 0)
+                _nstr = f"{_u}/{_t}" if _t > _u else f"{_u}"
+                if _nm:
+                    _fc, _ec = self._get_set_color(_nm), "#2a2a2a"
+                    _lab = f"{_nm} (n={_nstr})"
+                else:
+                    _fc, _ec = _uns_fill, _uns_edge
+                    _lab = f"Unassigned (n={_nstr})"
+                # Mismo símbolo que la leyenda de la concordia sencilla (el
+                # centro de la elipse): así "Symbol scale" (Style ▸ Legend)
+                # los agranda igual en los dos diagramas.
+                _hs.append(Line2D([], [], linestyle="", marker="o",
+                                  markersize=2.5, markerfacecolor=_fc,
+                                  markeredgecolor="#2a2a2a",
+                                  markeredgewidth=0.3))
+                _ls.append(_lab)
+            if _color_by == "set_ramp":
+                _tx = {}
+                for _nm, _t in _set_tot.items():
+                    _u = _set_used.get(_nm, 0)
+                    _tx[_nm or "Unassigned"] = (
+                        f"{_nm or 'Unassigned'} (n="
+                        + (f"{_u}/{_t}" if _t > _u else f"{_u}") + ")")
+                _rh = self._ramp_set_handles(_srcfg, c.get("bars") or [],
+                                             _ls, _tx)
+                _hs = _rh + _hs
+                _ls = [h.get_label() for h in _rh] + _ls
+            if _hs:
+                ax.legend(_hs, _ls, fontsize=9, loc=loc,
+                          framealpha=0.9)
+
+    def _build_tw_rows(self, ax, cfg, sty, drawn, by_sample, exst, ell,
+                       ramp, set_ramp, leg):
+        """Tera-Wasserburg APILADO (2026-12-31, lista de Guillermo, N11): una
+        concordia por muestra, una sobre otra, con el eje X (²³⁸U/²⁰⁶Pb)
+        compartido. En Wetherill la altura es la edad y por eso las curvas van
+        lado a lado; en Tera-Wasserburg la edad corre a lo largo de X (en Y
+        todas coinciden), así que aquí se correlacionan en VERTICAL.
+
+        Todas las filas llevan la MISMA escala en Y: la curva es idéntica en
+        todas y lo único que cambia son los datos. Cada fila ocupa una unidad
+        del eje Y; sus números son los de ²⁰⁷Pb/²⁰⁶Pb de esa fila."""
+        import math
+        import numpy as np
+        from matplotlib.colors import to_rgba
+        from matplotlib.lines import Line2D
+        from matplotlib.patches import Ellipse
+        from matplotlib.ticker import (FixedFormatter, FixedLocator,
+                                       MaxNLocator, NullLocator)
+        _ell_a, _ell_lw = ell
+        n = len(drawn)
+
+        def _t_of_u(u):
+            return math.log1p(1.0 / max(u, 1e-9)) / LAMBDA_U238 / 1e6
+
+        # 1) Los granos, de Wetherill a Tera-Wasserburg.
+        rows = []
+        for sn in drawn:
+            pts = []
+            for p in by_sample[sn]:
+                u, v, su, sv, ruv = self._wetherill_to_tw(
+                    p["x"], p["y"], p["sx"], p["sy"], p["rho"])
+                if u is None or not (math.isfinite(u) and math.isfinite(v)):
+                    continue
+                q = dict(p, x=u, y=v, sx=su, sy=sv, rho=ruv)
+                ep = (self._make_error_ellipse_params(
+                    su, sv, ruv, confidence=self._conc_conf)
+                    if su is not None else None)
+                q["_ep"] = ep
+                q["_hx"], q["_hy"] = (
+                    self._ellipse_half_extents(*ep)
+                    if ep is not None and self._conc_symbol != "center"
+                    else (0.0, 0.0))
+                pts.append(q)
+            rows.append(pts)
+        every = [q for pts in rows for q in pts]
+        if not every:
+            return 0
+
+        # 2) Ventana: automática, por edades (eje X) o por razones. Lo que se
+        #    fija ELIGE por el centro, y lo que entra se ve completo (§149).
+        mode = self._concordia_window_mode(sty)
+
+        def _num(k):
+            v = (sty or {}).get(k)
+            try:
+                return None if v in (None, "") else float(v)
+            except (TypeError, ValueError):
+                return None
+        sel = dict(x0=None, x1=None, y0=None, y1=None)
+        if mode == "ages":
+            ages = sorted((_num("age_min"), _num("age_max"))) \
+                if None not in (_num("age_min"), _num("age_max")) \
+                else [_num("age_min"), _num("age_max")]
+            if ages[0]:                       # edad joven = X grande
+                sel["x1"] = self._tw_concordia_xy(ages[0])[0]
+            if ages[1]:
+                sel["x0"] = self._tw_concordia_xy(ages[1])[0]
+        elif mode == "axes":
+            for a, b in (("x", "x"), ("y", "y")):
+                lo, hi = _num(a + "min"), _num(a + "max")
+                if lo is not None and hi is not None and hi < lo:
+                    lo, hi = hi, lo
+                sel[b + "0"], sel[b + "1"] = lo, hi
+        for q in every:
+            q["_off"] = (
+                (sel["x0"] is not None and q["x"] < sel["x0"])
+                or (sel["x1"] is not None and q["x"] > sel["x1"])
+                or (sel["y0"] is not None and q["y"] < sel["y0"])
+                or (sel["y1"] is not None and q["y"] > sel["y1"]))
+        inn = [q for q in every if not q["_off"]] or every
+        # Automático: el encuadre lo ponen los análisis INCLUIDOS. Las razones
+        # de Tera-Wasserburg se disparan en un grano con muy poco ²⁰⁶Pb (o
+        # con ²⁰⁷Pb negativo): un solo excluido así aplastaba todas las filas.
+        # Un excluido que no cabe completo no se dibuja, y se dice cuántos.
+        # (Con límites por razones manda el usuario: todos cuentan.)
+        _auto = mode != "axes" or not any(v is not None
+                                          for v in sel.values())
+        if _auto:
+            inn = [q for q in inn if not q["excluded"]] or inn
+        x_lo = min(q["x"] - q["_hx"] for q in inn)
+        x_hi = max(q["x"] + q["_hx"] for q in inn)
+        # En Y, además de los datos, la curva a la altura de cada grano: con
+        # Pb común o discordancia los datos quedan lejos de ella y sin eso la
+        # concordia no se vería.
+        _cv = [self._tw_concordia_xy(_t_of_u(q["x"]))[1] for q in inn]
+        y_lo = min([q["y"] - q["_hy"] for q in inn] + _cv)
+        y_hi = max([q["y"] + q["_hy"] for q in inn] + _cv)
+        if sel["x0"] is not None:
+            x_lo = min(x_lo, sel["x0"])
+        if sel["x1"] is not None:
+            x_hi = max(x_hi, sel["x1"])
+        if sel["y0"] is not None:
+            y_lo = min(y_lo, sel["y0"])
+        if sel["y1"] is not None:
+            y_hi = max(y_hi, sel["y1"])
+        px = 0.03 * max(x_hi - x_lo, 1e-9)
+        py = 0.05 * max(y_hi - y_lo, 1e-9)
+        x_lo, x_hi, y_lo, y_hi = x_lo - px, x_hi + px, y_lo - py, y_hi + py
+        self._tw_rows_out = 0
+        if _auto:
+            for q in every:
+                if q["excluded"] and not q["_off"] and not (
+                        x_lo <= q["x"] - q["_hx"] and q["x"] + q["_hx"] <= x_hi
+                        and y_lo <= q["y"] - q["_hy"]
+                        and q["y"] + q["_hy"] <= y_hi):
+                    q["_off"] = True
+                    self._tw_rows_out += 1
+
+        PAD = 0.03              # aire entre los números de dos filas vecinas
+        scale = (1.0 - 2 * PAD) / (y_hi - y_lo)
+
+        def _Y(i, v):
+            return (n - 1 - i) + PAD + (np.asarray(v, dtype=float) - y_lo) \
+                * scale
+
+        # 3) La curva: solo el tramo dentro de la fila (si no, invadiría a la
+        #    vecina: el recorte del eje no sabe de filas).
+        t_old = min(_t_of_u(max(x_lo, 1e-3)), 4560.0)
+        t_young = _t_of_u(max(x_hi, 1e-3))
+        cu = np.linspace(self._tw_concordia_xy(t_old)[0],
+                         self._tw_concordia_xy(max(t_young, 1e-3))[0], 1200)
+        ct = np.log1p(1.0 / cu) / LAMBDA_U238
+        cv = (np.expm1(LAMBDA_U235 * ct) / np.expm1(LAMBDA_U238 * ct)
+              / U238_U235_RATIO)
+        cin = np.where((cv >= y_lo) & (cv <= y_hi), cv, np.nan)
+        marks = self._compute_age_markers_for_concordia_tw(
+            (x_lo, x_hi), (y_lo, y_hi), step=(sty or {}).get("age_step"),
+            y_weight=0.8 / n)
+
+        ax.set_xlim(x_lo, x_hi)
+        ax.set_ylim(0.0, float(n))
+        anns, labeled = [], set()
+        for i, sn in enumerate(drawn):
+            if i:
+                ln = ax.axhline(n - i, color="#1a1a1a", linewidth=0.8,
+                                zorder=2)
+                ln._zirclock_row_sep = True
+            ax.add_artist(Line2D(cu, _Y(i, cin), color="#1a1a1a",
+                                 linewidth=1.4, zorder=3))
+            for t in marks:
+                mu, mv = self._tw_concordia_xy(t)
+                my = float(_Y(i, mv))
+                ax.add_artist(Line2D([mu], [my], linestyle="none", marker="o",
+                                     color="#1a1a1a", markersize=3.4,
+                                     zorder=5))
+                a = ax.annotate(f"{t:g}", (mu, my),
+                                textcoords="offset points", xytext=(-7, -3),
+                                ha="right", va="top", fontsize=7.5,
+                                color="#1a1a1a", zorder=6)
+                a._p5_noedit = True
+                anns.append((i, a))
+            for q in rows[i]:
+                if q["_off"]:
+                    continue
+                ex = q["excluded"]
+                col = exst["color"] if ex else q["color"]
+                yc = float(_Y(i, q["y"]))
+                z = 3.6 if ex else 4
+                if q["_ep"] is not None:
+                    # El eje Y va a otra escala: la elipse se dibuja como la
+                    # elipse de la covarianza YA escalada (una elipse girada
+                    # no se estira cambiándole solo el alto).
+                    w, h, ang = self._make_error_ellipse_params(
+                        q["sx"], q["sy"] * scale, q["rho"],
+                        confidence=self._conc_conf)
+                    e = Ellipse(
+                        xy=(q["x"], yc), width=w, height=h, angle=ang,
+                        facecolor=to_rgba(col, exst["fill"] if ex else _ell_a),
+                        edgecolor=col if ex else q.get("edge", "#2a2a2a"),
+                        linewidth=exst["lw"] if ex else _ell_lw,
+                        linestyle=exst["ls"] if ex else "-", zorder=z)
+                    if self._conc_symbol == "ellipse":
+                        ax.add_artist(e)
+                    elif self._conc_symbol == "cross":
+                        ax.add_artist(self._conc_cross(
+                            q["x"], yc, q["sx"], q["sy"] * scale, color=col,
+                            linewidth=exst["lw"] if ex else max(_ell_lw, 0.8),
+                            linestyle=exst["ls"] if ex else "-", zorder=z))
+                    if self._hl_on(q["entry"]):
+                        self._conc_highlight(ax, e)
+                lab = None
+                if leg["classes_on"] and not ex and q["ci"] not in labeled:
+                    labeled.add(q["ci"])
+                    lab = ("No value" if q["ci"] is None
+                           else leg["cls_defs"][q["ci"]][0])
+                    lab = f"{lab} (n={leg['cls_n'].get(q['ci'], 0)})"
+                ax.add_artist(Line2D(
+                    [q["x"]], [yc], linestyle="none", marker="o", color=col,
+                    markersize=self._conc_ms,
+                    markeredgecolor=col if ex else "#2a2a2a",
+                    markeredgewidth=0.3, zorder=3.7 if ex else 5,
+                    label=lab or "_nolegend_"))
+            # El nombre, arriba a la derecha de su fila: la curva baja hacia
+            # allá, así que es el rincón que suele quedar libre.
+            txt = (cfg.get("concordia_sbs_labels") or {}).get(sn, sn)
+            lx, ly = x_hi - 0.012 * (x_hi - x_lo), n - i - 0.05
+            art = ax.text(lx, ly, txt, ha="right", va="top", fontsize=9,
+                          fontweight="bold", color="#1a1a1a", zorder=7,
+                          bbox=dict(boxstyle="round,pad=0.18",
+                                    facecolor="white", edgecolor="none",
+                                    alpha=0.75))
+            art._p5_text_target = ("sbs", sn)
+            self._register_draggable_label(
+                self._concordia_canvas, ax, "concordia_style", f"sbs_{sn}",
+                art, (lx, ly))
+        self._conc_draw_note(ax, cfg)
+        ax.set_xlabel("$^{238}$U/$^{206}$Pb")
+        ax.set_ylabel("$^{207}$Pb/$^{206}$Pb")
+        ax.set_title("Stacked Tera-Wasserburg concordias", fontsize=12,
+                     fontweight="bold", pad=self._conc_title_pad(cfg, 10))
+        self._sbs_draw_legend(ax, leg, loc="lower left")
+        # Con el 🔒, X es una escala de verdad; Y es la posición de las filas.
+        ax._p5_frame_sig = ["twrows", list(drawn), f"{y_lo:.9g}",
+                            f"{y_hi:.9g}"]
+        ax._p5_sbs_ticks = None
+        _st = dict(sty or {})
+        for k in ("xmin", "xmax", "ymin", "ymax"):
+            _st[k] = None
+        self._apply_axes_style(ax, _st, style_key="concordia_style")
+        # Los números de cada fila (después del estilo, que repone los suyos).
+        h_in = (ax.get_position().height * ax.figure.get_figheight()) / n
+        loc = MaxNLocator(nbins=max(2, min(6, int(h_in / 0.32))),
+                          steps=[1, 2, 2.5, 5, 10])
+        vals = [v for v in loc.tick_values(y_lo, y_hi) if y_lo <= v <= y_hi]
+        pos, labs = [], []
+        for i in range(n):
+            for v in vals:
+                pos.append(float(_Y(i, v)))
+                labs.append(f"{v:.6g}")
+        ax.yaxis.set_major_locator(FixedLocator(pos))
+        ax.yaxis.set_major_formatter(FixedFormatter(labs))
+        ax.yaxis.set_minor_locator(NullLocator())
+
+        sm, rcfg = ramp
+        bars, srcfg = set_ramp
+        if sm is not None:
+            self._draw_ramp_colorbar("_conc_ramp_cbar", ax, sm,
+                                     self._ramp_var_label(rcfg["var"]),
+                                     rcfg=rcfg)
+        elif bars and leg["smpramp"] and not self._sample_ramp_one_bar(srcfg):
+            self._draw_sample_ramp_rows(
+                "_conc_setramp_cbars", ax, bars,
+                self._ramp_var_label(srcfg["var"]), drawn)
+        elif (bars and srcfg.get("bars") == "under"
+              and not self._sample_ramp_one_bar(srcfg)):
+            self._draw_set_ramp_blocks(
+                "_conc_setramp_cbars", ax,
+                self._set_bars_by_sample(
+                    drawn, dict(zip(drawn, rows)), bars, srcfg),
+                self._ramp_var_label(srcfg["var"]), rows=list(drawn))
+        elif bars:
+            self._draw_set_ramp_colorbars(
+                "_conc_setramp_cbars", ax, bars,
+                self._ramp_var_label(srcfg["var"]), rcfg=srcfg,
+                placement=("bottom" if srcfg.get("bars") == "under"
+                           and not leg["smpramp"] else "right"))
+
+        # Las edades: cada una prueba los cuatro lados de su nodo, sin salir
+        # de su fila ni tocar otra ni el nombre de la muestra.
+        try:
+            r = ax.figure.canvas.get_renderer()
+            box = ax.get_window_extent(r)
+        except Exception:
+            r = None
+        if r is not None:
+            from matplotlib.transforms import Bbox
+            placed = [t.get_window_extent(r) for t in ax.texts
+                      if getattr(t, "_p5_text_target", None)]
+            for i, a in anns:
+                ya, yb = ax.transData.transform(
+                    [(0, n - 1 - i), (0, n - i)])[:, 1]
+                rb = Bbox.from_extents(box.x0, max(ya, box.y0) + 1, box.x1,
+                                       min(yb, box.y1) - 1)
+                if rb.height <= 0:
+                    continue
+                b = self._place_age_label(a, rb,
+                                          self._AGE_LABEL_SIDES["twrows"],
+                                          placed, r)
+                if b is not None:
+                    placed.append(b)
+        ax._p5_auto_lims = (tuple(ax.get_xlim()), tuple(ax.get_ylim()))
+        return n
+
     def _build_concordia_sbs_plot(self, sample_names):
         """Dibuja una concordia por muestra, en paralelo. Devuelve el nº de
         muestras dibujadas."""
@@ -45421,6 +48186,8 @@ class MainWindow(QMainWindow):
         _ell_a = 0.15 if _ell_a is None else float(_ell_a)
         _ell_lw = cfg.get("concordia_ellipse_lw")
         _ell_lw = 0.6 if _ell_lw is None else float(_ell_lw)
+        self._conc_ms = self._conc_read_symbol(cfg, 2.2)
+        _exst = self._conc_excluded_style(cfg, sbs=True)
 
         def _xy(t_ma):
             ty = t_ma * 1e6
@@ -45538,6 +48305,32 @@ class MainWindow(QMainWindow):
                                                   -_cls_n.get(p["ci"], 0)))
         _cls_labeled = set()
 
+        if (self.projects[self.current_project].get("panel5_config")
+                or {}).get("concordia_tw_stack"):
+            # 2026-12-31 (N11): los mismos granos con los mismos colores, en
+            # filas de Tera-Wasserburg con el eje X compartido.
+            _res = self._build_tw_rows(
+                ax, cfg, _sty, drawn, by_sample, _exst,
+                ell=(_ell_a, _ell_lw),
+                ramp=(_ramp_sm, _rcfg), set_ramp=(_sr_bars, _srcfg),
+                leg=dict(classes_on=_classes_on, cls_defs=_cls_defs,
+                         cls_n=_cls_n, color_by=_color_by, smpramp=_smpramp,
+                         set_tot=_set_tot, set_used=_set_used, srcfg=_srcfg,
+                         bars=_sr_bars,
+                         uns=(_uns_fill, _uns_edge)))
+            _dec = self._sbs_measure_decorations(ax)
+            if _dec is not None:
+                ax.figure._zirclock_sbs_dec_in = _dec
+                if (not getattr(self, "_sbs_margin_pass", False)
+                        and max(abs(a - b) for a, b in zip(_dec, _dec_used))
+                        > 0.03):
+                    self._sbs_margin_pass = True
+                    try:
+                        return self._build_concordia_sbs_plot(sample_names)
+                    finally:
+                        self._sbs_margin_pass = False
+            return _res
+
         # 2) Rango de EDADES comun: lo fija el eje Y, que es el que correlaciona
         #    los diagramas. Un margen del 8 % evita que las elipses de los
         #    extremos queden pegadas al marco.
@@ -45594,9 +48387,11 @@ class MainWindow(QMainWindow):
         for _sn in sample_names:
             for p in by_sample.get(_sn) or ():
                 _ep = self._make_error_ellipse_params(
-                    p["sx"], p["sy"], p["rho"], confidence=0.95)
-                p["_hx"], p["_hy"] = (self._ellipse_half_extents(*_ep)
-                                      if _ep is not None else (0.0, 0.0))
+                    p["sx"], p["sy"], p["rho"], confidence=self._conc_conf)
+                p["_hx"], p["_hy"] = (
+                    self._ellipse_half_extents(*_ep)
+                    if _ep is not None and self._conc_symbol != "center"
+                    else (0.0, 0.0))
                 p["_off"] = ((_sel_lo is not None and p["y"] < _sel_lo)
                              or (_sel_hi is not None and p["y"] > _sel_hi))
                 if not p["_off"]:
@@ -45662,10 +48457,11 @@ class MainWindow(QMainWindow):
         # llevan su parte; el ángulo se calcula sin ella.
         # Rampa por muestra con las barras DEBAJO de cada concordia
         # (2026-10-08): no se llevan sitio a la derecha.
-        _under = bool(_smpramp and _srcfg.get("bars") == "under")
+        # (2026-12-31: también la rampa por SET, apiladas.)
+        _under = bool(_sr_bars and _srcfg.get("bars") == "under")
         # Un solo rango y un solo par de colores: UNA barra (2026-10-08) — a
         # la derecha o, con "Under each concordia", debajo del gráfico.
-        _one_bar = bool(_smpramp and _sr_bars
+        _one_bar = bool(_sr_bars
                         and self._sample_ramp_one_bar(_srcfg))
         _room_rc = (_rcfg if _ramp_sm is not None else
                     {"cbar_placement": "bottom" if _under else "right",
@@ -45675,8 +48471,14 @@ class MainWindow(QMainWindow):
             ax.figure, rcfg=_room_rc,
             set_bars=0 if (_under or _one_bar) else len(_sr_bars),
             set_rcfg=_srcfg)
-        _W = max(_pos0.width * ax.figure.get_figwidth() - _cb_dw, 1e-6)
-        _H = max(_pos0.height * ax.figure.get_figheight() - _cb_dh, 1e-6)
+        # 2027-01-01: y lo que se lleva la leyenda puesta fuera (se coloca
+        # después): sin ella, 20° salían de 18.3° (`_sbs_legend_room`).
+        _lg_dw, _lg_dh = getattr(ax.figure, "_zirclock_sbs_leg_in",
+                                 None) or (0.0, 0.0)
+        _W = max(_pos0.width * ax.figure.get_figwidth() - _cb_dw - _lg_dw,
+                 1e-6)
+        _H = max(_pos0.height * ax.figure.get_figheight() - _cb_dh - _lg_dh,
+                 1e-6)
         _locked = bool(_sty.get("lock_aspect"))
         if _locked:
             # La caja que deja la proporción elegida dentro del espacio.
@@ -45806,21 +48608,32 @@ class MainWindow(QMainWindow):
                 if p.get("_off"):
                     continue            # fuera de la ventana elegida
                 params = self._make_error_ellipse_params(
-                    p["sx"], p["sy"], p["rho"], confidence=0.95)
-                col = "#9aa6b2" if p["excluded"] else p["color"]
+                    p["sx"], p["sy"], p["rho"], confidence=self._conc_conf)
+                _ex = p["excluded"]
+                col = _exst["color"] if _ex else p["color"]
                 if params is not None:
                     w, h, angd = params
                     e = Ellipse(xy=(p["x"] + dx, p["y"] + dy), width=w, height=h,
                                 angle=angd,
-                                facecolor=to_rgba(col, _ell_a),
-                                edgecolor=("#9aa6b2" if p["excluded"]
+                                facecolor=to_rgba(col, (_exst["fill"] if _ex
+                                                        else _ell_a)),
+                                edgecolor=(col if _ex
                                            else p.get("edge", "#2a2a2a")),
-                                linewidth=_ell_lw,
-                                linestyle=(":" if p["excluded"] else "-"),
-                                zorder=4)
-                    ax.add_artist(e)       # sin límites: ver `_sbs_dot`
+                                linewidth=(_exst["lw"] if _ex else _ell_lw),
+                                linestyle=(_exst["ls"] if _ex else "-"),
+                                zorder=(3.6 if _ex else 4))
+                    if self._conc_symbol == "ellipse":
+                        ax.add_artist(e)   # sin límites: ver `_sbs_dot`
+                    elif self._conc_symbol == "cross":
+                        ax.add_artist(self._conc_cross(
+                            p["x"] + dx, p["y"] + dy, p["sx"], p["sy"],
+                            color=col,
+                            linewidth=(_exst["lw"] if _ex
+                                       else max(_ell_lw, 0.8)),
+                            linestyle=(_exst["ls"] if _ex else "-"),
+                            zorder=(3.6 if _ex else 4)))
                     if self._hl_on(p["entry"]):
-                        self._hl_highlight_artist(e, "patch", ax=ax)
+                        self._conc_highlight(ax, e)
                 # Clases: el primer centro de cada clase lleva la etiqueta de
                 # la leyenda (con su n sobre todas las concordias).
                 _lab = None
@@ -45830,9 +48643,11 @@ class MainWindow(QMainWindow):
                     _lab = ("No value" if p["ci"] is None
                             else _cls_defs[p["ci"]][0])
                     _lab = f"{_lab} (n={_cls_n.get(p['ci'], 0)})"
-                _sbs_dot(p["x"] + dx, p["y"] + dy, color=col, markersize=2.2,
-                         markeredgecolor="#2a2a2a", markeredgewidth=0.3,
-                         zorder=5, label=_lab or "_nolegend_")
+                _sbs_dot(p["x"] + dx, p["y"] + dy, color=col,
+                         markersize=self._conc_ms,
+                         markeredgecolor=(col if _ex else "#2a2a2a"),
+                         markeredgewidth=0.3, zorder=(3.7 if _ex else 5),
+                         label=_lab or "_nolegend_")
             # Rótulo de la muestra. §Ola13 (reporte de Guillermo): nace a un
             # lado del final de SUS datos (arriba), en el hueco a la izquierda
             # de la curva; es ARRASTRABLE (§58: la posición vive en la vista y
@@ -45882,6 +48697,7 @@ class MainWindow(QMainWindow):
         ax.set_xlim(_x_left, _x_right)
         self._sbs_fit_left_labels(ax, _x_right)
         ax.set_ylim(_f_lo, _f_hi)
+        self._conc_draw_note(ax, cfg)
         # El eje X no tiene escala util aqui (cada diagrama vive en su propio
         # tramo desplazado) → se retira, dejando solo el rotulo como indicacion
         # de direccion. Decision de Guillermo.
@@ -45899,64 +48715,14 @@ class MainWindow(QMainWindow):
         ax.set_xlabel("$^{207}$Pb/$^{235}$U  →")
         ax.set_ylabel("$^{206}$Pb/$^{238}$U")
         # (Sin el nº de muestras — pedido de Guillermo, 2026-09-26.)
-        ax.set_title("Concordia side-by-side",
-                     fontsize=12, fontweight="bold", pad=10)
-        if _classes_on:
-            # Leyenda de clases en orden ASCENDENTE ("No value" al final),
-            # aunque se hayan dibujado de la mayoritaria a la minoritaria.
-            _rank = {("No value" if ci is None else _cls_defs[ci][0]):
-                     (len(_cls_defs) if ci is None else ci)
-                     for ci in _cls_n}
-            _lh, _ll = ax.get_legend_handles_labels()
-            _pairs = sorted(zip(_lh, _ll), key=lambda hl: _rank.get(
-                hl[1].rsplit(" (n=", 1)[0], len(_rank) + 1))
-            if _pairs:
-                # Abajo a la derecha: a la derecha del pie de la última curva
-                # nunca hay nada. "best" no mira los textos y en un lienzo
-                # angosto la tiraba sobre los rótulos de las muestras.
-                ax.legend([h for h, _ in _pairs], [l for _, l in _pairs],
-                          fontsize=9, loc="lower right", framealpha=0.9)
-        elif (_color_by in ("set", "set_ramp") and not _smpramp
-              and any(_set_tot)):
-            # (Con la rampa por muestra no hay leyenda de sets: el color ya
-            # no habla de ellos, y cada concordia lleva su nombre.)
-            # 2026-09-27 (decisión de Guillermo): leyenda de SETS, en el orden
-            # de Manage Sets y "Unassigned" al final. Sin ningún set no hace
-            # falta (todo es del mismo gris). Mismo sitio que la de clases.
-            from matplotlib.lines import Line2D
-            _order = [s_.get("name") for s_ in
-                      (self.projects[self.current_project].get("sets") or [])]
-            _names = ([n for n in _order if n in _set_tot]
-                      + sorted(n for n in _set_tot
-                               if n and n not in _order))
-            if "" in _set_tot:
-                _names.append("")
-            if _color_by == "set_ramp":
-                # Los sets con rampa los cuenta su barra; en la leyenda,
-                # solo los que conservan su color simple.
-                _names = [n for n in _names
-                          if not self._set_ramp_entry(_srcfg, n)["on"]]
-            _hs, _ls = [], []
-            for _nm in _names:
-                _u, _t = _set_used.get(_nm, 0), _set_tot.get(_nm, 0)
-                _nstr = f"{_u}/{_t}" if _t > _u else f"{_u}"
-                if _nm:
-                    _fc, _ec = self._get_set_color(_nm), "#2a2a2a"
-                    _lab = f"{_nm} (n={_nstr})"
-                else:
-                    _fc, _ec = _uns_fill, _uns_edge
-                    _lab = f"Unassigned (n={_nstr})"
-                # Mismo símbolo que la leyenda de la concordia sencilla (el
-                # centro de la elipse): así "Symbol scale" (Style ▸ Legend)
-                # los agranda igual en los dos diagramas.
-                _hs.append(Line2D([], [], linestyle="", marker="o",
-                                  markersize=2.5, markerfacecolor=_fc,
-                                  markeredgecolor="#2a2a2a",
-                                  markeredgewidth=0.3))
-                _ls.append(_lab)
-            if _hs:
-                ax.legend(_hs, _ls, fontsize=9, loc="lower right",
-                          framealpha=0.9)
+        ax.set_title("Concordia side-by-side", fontsize=12,
+                     fontweight="bold", pad=self._conc_title_pad(cfg, 10))
+        _leg = dict(classes_on=_classes_on, cls_defs=_cls_defs, cls_n=_cls_n,
+                    color_by=_color_by, smpramp=_smpramp, set_tot=_set_tot,
+                    set_used=_set_used, srcfg=_srcfg, bars=_sr_bars,
+                    uns=(_uns_fill,
+                                                           _uns_edge))
+        self._sbs_draw_legend(ax, _leg)
         # 2026-09-28 (reporte de Guillermo): la HUELLA de la disposición. Aquí
         # el eje X no es una escala sino la POSICIÓN de cada concordia, así
         # que un encuadre congelado (🔒) solo apunta a lo mismo mientras esto
@@ -46037,9 +48803,16 @@ class MainWindow(QMainWindow):
             _tn = getattr(ax, "_p5_sbs_ticks", None) or []
             for _sn, _tx in zip(_tn, ax.get_xticks()):
                 _xs[_sn] = float(_tx)
-            self._draw_sample_ramp_under(
-                "_conc_setramp_cbars", ax, _sr_bars,
-                self._ramp_var_label(_srcfg["var"]), _xs)
+            if _smpramp:
+                self._draw_sample_ramp_under(
+                    "_conc_setramp_cbars", ax, _sr_bars,
+                    self._ramp_var_label(_srcfg["var"]), _xs)
+            else:
+                self._draw_set_ramp_blocks(
+                    "_conc_setramp_cbars", ax,
+                    self._set_bars_by_sample(drawn, by_sample, _sr_bars,
+                                             _srcfg),
+                    self._ramp_var_label(_srcfg["var"]), xs=_xs)
         elif _sr_bars:
             self._draw_set_ramp_colorbars(
                 "_conc_setramp_cbars", ax, _sr_bars,
@@ -46477,8 +49250,10 @@ class MainWindow(QMainWindow):
             left = max(left, (box.x0 - b.x0) / dpi)
             bottom = max(bottom, (box.y0 - b.y0) / dpi)
         top = 0.0
-        for t in (ax.title, getattr(ax, "_left_title", None),
-                  getattr(ax, "_right_title", None)):
+        for t in ([ax.title, getattr(ax, "_left_title", None),
+                   getattr(ax, "_right_title", None)]
+                  + [t for t in ax.texts
+                     if getattr(t, "_zirclock_conf_note", False)]):
             if t is None or not t.get_text() or not t.get_visible():
                 continue
             try:
@@ -46770,7 +49545,42 @@ class MainWindow(QMainWindow):
         return visible
 
 
-    def _compute_age_markers_for_concordia_tw(self, xlim, ylim, step=None):
+    def _tw_marker_ages(self, xlim, ylim, y_weight=1.0):
+        """Edades de los nodos en Tera-Wasserburg cuando el paso es automático
+        (2026-12-31). Un paso constante en Ma no sirve aquí: X = ²³⁸U/²⁰⁶Pb
+        crece como 1/edad, así que con zircones jóvenes todos los nodos caían
+        amontonados a la izquierda (500, 1000, 1500…) y ninguno donde están
+        los datos. Se reparten por su DISTANCIA en el gráfico: primero los
+        números más redondos (1, 2, 5 × 10ⁿ) y luego los intermedios, cada uno
+        solo si queda lejos de los ya puestos. `y_weight` = alto del trazado
+        respecto al ancho (una fila del apilado es muy chata)."""
+        import math
+        x_min, x_max = xlim
+        y_min, y_max = ylim
+        sx = max(x_max - x_min, 1e-12)
+        sy = max(y_max - y_min, 1e-12)
+        got = []
+        for mults in ((1, 2, 5), (1.5, 3, 4, 7)):
+            for k in range(3, -3, -1):
+                for m in mults:
+                    t = round(m * 10.0 ** k, 6)
+                    if t == int(t):
+                        t = int(t)              # "1000", no "1000.0"
+                    if t > 4500:
+                        continue
+                    u, v = self._tw_concordia_xy(t)
+                    if (u is None or not x_min <= u <= x_max
+                            or not y_min <= v <= y_max):
+                        continue
+                    px = (u - x_min) / sx
+                    py = (v - y_min) / sy * y_weight
+                    if all(math.hypot(px - a, py - b) >= 0.055
+                           for _t, a, b in got):
+                        got.append((t, px, py))
+        return sorted(t for t, _a, _b in got)
+
+    def _compute_age_markers_for_concordia_tw(self, xlim, ylim, step=None,
+                                              y_weight=0.8):
         """
         TW-1b: versión Tera-Wasserburg de la selección de marcadores de edad.
         En TW, u=²³⁸U/²⁰⁶Pb es **decreciente** en t: t(u)=ln(1+1/u)/λ₂₃₈. Por eso
@@ -46789,6 +49599,10 @@ class MainWindow(QMainWindow):
         range_ma = t_old - t_young
         if range_ma <= 0:
             return []
+        if step in (None, ""):
+            _auto = self._tw_marker_ages(xlim, ylim, y_weight)
+            if len(_auto) >= 3:       # tramo corto: el paso fijo de siempre
+                return _auto
         step = self._age_marker_step(range_ma, step)     # 2026-10-08
 
         visible = []
@@ -47007,6 +49821,10 @@ class MainWindow(QMainWindow):
                       (-6, -4, "right", "top"), (6, 4, "left", "bottom")),
         "tw": ((-7, -3, "right", "top"), (7, 3, "left", "bottom"),
                (-7, 3, "right", "bottom"), (7, -3, "left", "top")),
+        # En una fila chata la curva es casi horizontal: abajo o arriba.
+        "twrows": ((0, -5, "center", "top"), (0, 5, "center", "bottom"),
+                   (-7, 3, "right", "bottom"), (7, -3, "left", "top"),
+                   (-7, -3, "right", "top"), (7, 3, "left", "bottom")),
         "sbs": ((-6, 3, "right", "bottom"), (-6, -3, "right", "top"),
                 (6, -3, "left", "top"), (6, 3, "left", "bottom")),
     }
@@ -47134,7 +49952,10 @@ class MainWindow(QMainWindow):
         # como todo lo pesado es animated, ese full-draw es barato).
         self._concordia_bg_cache = self._concordia_canvas.copy_from_bbox(
             self._concordia_ax.bbox)
-        self._blit_animated()
+        # Sin blit: estamos DENTRO de un dibujo que Qt ya va a llevar a la
+        # pantalla; el blit pedía otro repintado dentro del mismo ("Recursive
+        # repaint detected" en la consola, y ese cuadro podía perderse).
+        self._blit_animated(to_screen=False)
         if not getattr(self, "_concordia_dragging", False):
             # Fuera de drag: programar el redibujo de marcadores de edad para el
             # viewport nuevo (zoom / Reset view / toolbar). Durante el drag los
@@ -47694,17 +50515,21 @@ class MainWindow(QMainWindow):
         # inset se toma para su barra y se devuelve la de la pestaña.
         _prev_sm = getattr(self, "_wmean_ramp_sm", None)
         _prev_srb = getattr(self, "_wmean_setramp_bars", None)
+        _prev_mb = getattr(self, "_wmean_last_mean_buckets", None)
         _ism = None
         try:
             self._build_wmean_bar_plot(
                 iax, plot_points, age_label, group_means=group_means,
                 set_grouping=set_grouping, n_excluded=n_excluded)
             _ism = getattr(self, "_wmean_ramp_sm", None)
+            _means = [b for b in (self._wmean_last_mean_buckets or [])
+                      if (b.get("result") or {}).get("mean") is not None]
         finally:
             self._wmean_inset_active = False
             self._wmean_ax = old_ax
             self._wmean_ramp_sm = _prev_sm
             self._wmean_setramp_bars = _prev_srb
+            self._wmean_last_mean_buckets = _prev_mb or []
         # 2026-09-30 (Guillermo): con rampa, el inset puede llevar SU barra de
         # color — a su derecha, del alto del inset menos el título; se mueve y
         # se redimensiona con él (es otro hijo del eje, colocado con la misma
@@ -47737,19 +50562,31 @@ class MainWindow(QMainWindow):
         _lg = iax.get_legend()
         if _lg is not None:
             _lg.remove()
-        if wmean_result and wmean_result.get("mean") is not None:
-            _m = wmean_result["mean"]
-            _band = (wmean_result.get("sigma_ext_2se")
-                     if wmean_result.get("overdispersed")
-                     else wmean_result.get("sigma_int_2se")) or 0.0
-            _mswd = wmean_result.get("mswd")
-            # 2026-09-30: los decimales de la leyenda (≥ 1; 2 si el primero
-            # es cero). Antes "WM 9 ± 0 Ma" para 8.6 ± 0.2.
-            _t = f"WM {self._fmt_wmean_age_pm(_m, _band)}"
-            if _mswd is not None:
-                _t += (f"\nMSWD {_mswd:.2f}"
-                       + ("*" if wmean_result.get("overdispersed") else "")
-                       + f", n = {wmean_result.get('n')}")
+        # 2026-12-22 (hallado al armar la figura de Cerro Prieto): el texto era
+        # SIEMPRE la media de todos los granos, aunque las líneas dibujadas
+        # fueran las medias por set o por muestra — el mismo inset mostraba
+        # una línea en 31.0 y decía "WM 32.3". Ahora sale de las medias que
+        # se dibujaron: con una, la edad y su MSWD; con varias, un renglón
+        # por grupo; sin ninguna (grupos omitidos), sin texto.
+        if _means:
+            _lines = []
+            for _b in _means:
+                _r = _b["result"]
+                _band = (_r.get("sigma_ext_2se") if _r.get("overdispersed")
+                         else _r.get("sigma_int_2se")) or 0.0
+                # 2026-09-30: los decimales de la leyenda (≥ 1; 2 si el
+                # primero es cero). Antes "WM 9 ± 0 Ma" para 8.6 ± 0.2.
+                _age = self._fmt_wmean_age_pm(_r["mean"], _band)
+                if len(_means) > 1:
+                    _lines.append(f"{_b.get('label')}: {_age}")
+                    continue
+                _lines.append(f"WM {_age}")
+                if _r.get("mswd") is not None:
+                    _lines.append(
+                        f"MSWD {_r['mswd']:.2f}"
+                        + ("*" if _r.get("overdispersed") else "")
+                        + f", n = {_r.get('n')}")
+            _t = "\n".join(_lines)
             iax.text(0.04, 0.96, _t, transform=iax.transAxes, ha="left",
                      va="top", fontsize=7.5, fontweight="bold",
                      color="#0a1a2a", zorder=6,
@@ -48924,6 +51761,47 @@ class MainWindow(QMainWindow):
         return {sn: ((ss.get(sn) or {}).get("color")
                      or gmap[sn]["color"]) for sn in gmap}
 
+    def _draw_conc_excluded(self, ax, pts, st):
+        """Las elipses y centros (huecos) de los análisis excluidos, con el
+        aspecto `st` de `_conc_excluded_style`."""
+        from matplotlib.colors import to_rgba
+        from matplotlib.patches import Ellipse
+        if not pts:
+            return
+        for p in pts:
+            params = (self._make_error_ellipse_params(
+                p["sx"], p["sy"], p["rho"], confidence=self._conc_conf)
+                if p["has_uncertainty"] else None)
+            if params is None:
+                continue
+            width, height, angle_deg = params
+            if self._conc_symbol == "center":
+                break
+            if self._conc_symbol == "cross":
+                _cr = ax.add_artist(self._conc_cross(
+                    p["x"], p["y"], p["sx"], p["sy"], color=st["color"],
+                    linewidth=st["lw"], linestyle=st["ls"], zorder=4))
+                _cr.set_animated(True)
+                self._concordia_anim_artists.append(_cr)
+                continue
+            ellipse = Ellipse(
+                xy=(p["x"], p["y"]),
+                width=width, height=height, angle=angle_deg,
+                facecolor=(to_rgba(st["color"], st["fill"]) if st["fill"]
+                           else "none"),
+                edgecolor=st["color"], linewidth=st["lw"],
+                linestyle=st["ls"], zorder=4)
+            ax.add_patch(ellipse)
+            ellipse.set_animated(True)
+            self._concordia_anim_artists.append(ellipse)
+        line = ax.plot([p["x"] for p in pts], [p["y"] for p in pts], 'o',
+                       markerfacecolor='none', markeredgecolor=st["color"],
+                       markersize=getattr(self, "_conc_ms", 2.5) + 0.5,
+                       markeredgewidth=0.6, linestyle='None',
+                       zorder=4.5)[0]
+        line.set_animated(True)
+        self._concordia_anim_artists.append(line)
+
     def _build_concordia_plot(self, samples_filter=None, title_suffix=None):
         """
         Construye el plot de concordia en self._concordia_ax.
@@ -49088,6 +51966,8 @@ class MainWindow(QMainWindow):
         _uns_edge = _p5cfg.get("concordia_unassigned_edge") or "#2a2a2a"
         _ell_lw = _p5cfg.get("concordia_ellipse_lw")
         _ell_lw = 0.6 if _ell_lw is None else float(_ell_lw)
+        self._conc_ms = self._conc_read_symbol(_p5cfg, 2.5)
+        _exst = self._conc_excluded_style(_p5cfg)
         # §7.12 v2a-2: anillar los granos fuera del rango Hf coherente (Halpin).
         concordia_show_halpin_oor = _p5cfg.get("concordia_show_halpin_oor", False)
 
@@ -49271,7 +52151,7 @@ class MainWindow(QMainWindow):
             if n_excluded > 0 and not concordia_show_excluded:
                 msg_text = "(all analyses excluded — enable 'Show excluded')"
                 status_msg = (f"Concordia: all {n_excluded} analysis(es) are "
-                              "excluded by the Panel 4 filter — enable "
+                              "excluded — enable "
                               "'Show excluded' in Settings to see them.")
             # Mensaje contextual según el filtro
             elif samples_filter is not None and len(samples_filter) == 1:
@@ -49447,6 +52327,10 @@ class MainWindow(QMainWindow):
             p["_off"] = bool(_frame0[2]) and not (
                 min(_frame0[0]) <= p["x"] <= max(_frame0[0])
                 and min(_frame0[1]) <= p["y"] <= max(_frame0[1]))
+        # Los excluidos, AL FONDO: el blitting pinta en orden de lista, así
+        # que entran aquí (tras la curva) y no después de los incluidos.
+        self._draw_conc_excluded(
+            ax, [p for p in excluded_points if not p.get("_off")], _exst)
         for color, label, pts, is_unassigned in draw_groups:
             pts = [p for p in pts if not p.get("_off")]
             for p in pts:
@@ -49456,7 +52340,7 @@ class MainWindow(QMainWindow):
                     n_points_without_ellipse += 1
                     continue
                 params = self._make_error_ellipse_params(
-                    p["sx"], p["sy"], p["rho"], confidence=0.95
+                    p["sx"], p["sy"], p["rho"], confidence=self._conc_conf
                 )
                 if params is None:
                     n_points_without_ellipse += 1
@@ -49479,20 +52363,29 @@ class MainWindow(QMainWindow):
                     linestyle=((0, (4, 2)) if _ca_out else "-"),
                     zorder=5,
                 )
-                ax.add_patch(ellipse)
-                ellipse.set_animated(True)
-                self._concordia_anim_artists.append(ellipse)
+                if self._conc_symbol == "ellipse":
+                    ax.add_patch(ellipse)
+                    ellipse.set_animated(True)
+                    self._concordia_anim_artists.append(ellipse)
+                elif self._conc_symbol == "cross":
+                    _cr = ax.add_artist(self._conc_cross(
+                        p["x"], p["y"], p["sx"], p["sy"], color=_fill,
+                        linewidth=max(_ell_lw, 0.8),
+                        linestyle=((0, (4, 2)) if _ca_out else "-"),
+                        zorder=5))
+                    _cr.set_animated(True)
+                    self._concordia_anim_artists.append(_cr)
                 # §Ola12b/d: encendido = un halo amarillo con la forma de SU
                 # elipse, dibujado debajo (el dato no se toca).
                 if self._hl_on(p.get("entry")):
-                    self._hl_highlight_artist(ellipse, "patch", ax=ax)
+                    self._conc_highlight(ax, ellipse)
                 n_ellipses_drawn += 1
 
             _grp_setramp = any(p.get("_srcol") is not None for p in pts)
             if _ramp_color is None and not _grp_setramp:
                 xs = [p["x"] for p in pts]
                 ys = [p["y"] for p in pts]
-                center_line = ax.plot(xs, ys, 'o', color=color, markersize=2.5,
+                center_line = ax.plot(xs, ys, 'o', color=color, markersize=self._conc_ms,
                                     markeredgecolor='#2a2a2a',
                                     markeredgewidth=0.3,
                                     linestyle='None', label=label,
@@ -49506,45 +52399,17 @@ class MainWindow(QMainWindow):
                     _cl = ax.plot([p["x"]], [p["y"]], 'o',
                                   color=(p["_srcol"] if _grp_setramp
                                          else _ramp_color(p.get("_rv"))),
-                                  markersize=2.5, markeredgecolor='#2a2a2a',
+                                  markersize=self._conc_ms, markeredgecolor='#2a2a2a',
                                   markeredgewidth=0.3, linestyle='None',
                                   zorder=6)[0]
                     _cl.set_animated(True)
                     self._concordia_anim_artists.append(_cl)
             n_buckets_plotted += 1
 
-        # ── Excluidos (§13 D-ii-b): gris, elipse SIN relleno + borde de guiones,
-        # centro hueco. Mismo tratamiento de blitting (animated + en
-        # anim_artists). Sin entrada de leyenda (el gris/guiones lo explica). ──
+        # ── Excluidos (§13 D-ii-b): ya dibujados, al fondo. Sin entrada de
+        # leyenda (su aspecto lo explica). ─────────────────────────────────
         _excl_shown = [p for p in excluded_points if not p.get("_off")]
         if _excl_shown:
-            EXCL_COLOR = "#9aa6b2"
-            for p in _excl_shown:
-                if not p["has_uncertainty"]:
-                    continue
-                params = self._make_error_ellipse_params(
-                    p["sx"], p["sy"], p["rho"], confidence=0.95
-                )
-                if params is None:
-                    continue
-                width, height, angle_deg = params
-                ellipse = Ellipse(
-                    xy=(p["x"], p["y"]),
-                    width=width, height=height, angle=angle_deg,
-                    facecolor='none', edgecolor=EXCL_COLOR,
-                    linewidth=0.8, linestyle=(0, (4, 2)), zorder=4,
-                )
-                ax.add_patch(ellipse)
-                ellipse.set_animated(True)
-                self._concordia_anim_artists.append(ellipse)
-            exs = [p["x"] for p in _excl_shown]
-            eys = [p["y"] for p in _excl_shown]
-            excl_line = ax.plot(exs, eys, 'o', markerfacecolor='none',
-                                markeredgecolor=EXCL_COLOR, markersize=3,
-                                markeredgewidth=0.6, linestyle='None',
-                                zorder=5)[0]
-            excl_line.set_animated(True)
-            self._concordia_anim_artists.append(excl_line)
             # §7.12 v2c-Hf: si el filtro Hf excluyó granos, anillarlos también
             # (gris + anillo rojo = "excluido POR Hf", distinto de la cola joven
             # gris sin anillo). El flag halpin_oor viaja en el pt.
@@ -49575,9 +52440,8 @@ class MainWindow(QMainWindow):
         # por zorder (gotcha §3) — así el halo no queda tapado por las elipses
         # vecinas que se dibujen después.
         for _ha, _hk in getattr(self, "_hl_flash_artists", ()):
-            if _hk == "patch":
-                _ha.set_animated(True)
-                self._concordia_anim_artists.append(_ha)
+            _ha.set_animated(True)
+            self._concordia_anim_artists.append(_ha)
 
         # ── Discordia (York-1): recta de York sobre los INCLUIDOS (combined) ──
         # §7.8. Toggle en Settings; default OFF → no-op. Los excluidos (grises)
@@ -49665,14 +52529,16 @@ class MainWindow(QMainWindow):
             # Capa 1: los formateadores reciben el HALF-WIDTH del IC 95% (ya con
             # t de Student + √MSWD), no σ. Sin ± si exacto (ancla) o sub-Ma.
             def _fmt_age(t, hw):
-                if hw is None or hw < 0.5:
-                    return f"{t:.0f} Ma"
-                return f"{t:.0f} ± {hw:.0f} Ma"
+                d = self._age_dec(0)
+                if hw is None or round(hw, d) == 0:
+                    return f"{t:.{d}f} Ma"
+                return f"{t:.{d}f} ± {hw:.{d}f} Ma"
 
             def _fmt_age_c(t, hw):   # compacto (sin "Ma", sin espacios)
-                if hw is None or hw < 0.5:
-                    return f"{t:.0f}"
-                return f"{t:.0f}±{hw:.0f}"
+                d = self._age_dec(0)
+                if hw is None or round(hw, d) == 0:
+                    return f"{t:.{d}f}"
+                return f"{t:.{d}f}±{hw:.{d}f}"
 
             def _fmt_pb(v, hw):      # TW: razón (²⁰⁷Pb/²⁰⁶Pb)₀ de Pb común
                 if hw is None or hw < 0.0005:
@@ -49982,7 +52848,7 @@ class MainWindow(QMainWindow):
                     continue
                 _gn, _gc = _nm
                 _ep = self._make_error_ellipse_params(
-                    _d["msx"], _d["msy"], _d["mrho"], confidence=0.95)
+                    _d["msx"], _d["msy"], _d["mrho"], confidence=self._conc_conf)
                 # (Regla de 2026-10-08: fuera de la ventana elegida, no se
                 # dibuja; su edad sigue en la leyenda.)
                 if _ep is not None and _frame0[2] and not (
@@ -50070,6 +52936,16 @@ class MainWindow(QMainWindow):
             else:
                 legend_title = None if only_Unassigned else "Sets"
             _lh, _ll = ax.get_legend_handles_labels()
+            if _setramp_bars and not _smpramp:
+                # 2026-12-31: los sets con rampa, si se piden — ANTES de
+                # repartir las edades, para que cada una caiga en su set.
+                _rh = self._ramp_set_handles(
+                    _srcfg, _setramp_bars, _ll,
+                    {("Unassigned" if _iu else _pts[0]["set"]):
+                     (_l if "(n=" in _l else f"Unassigned ({_l})")
+                     for _c, _l, _pts, _iu in draw_groups if _pts})
+                _lh = _rh + list(_lh)
+                _ll = [h.get_label() for h in _rh] + list(_ll)
             if _classes_on and _lh:
                 # Se dibujan de la mayoritaria a la minoritaria (para que la
                 # minoría quede encima), pero se LISTAN en orden ascendente de
@@ -50100,7 +52976,8 @@ class MainWindow(QMainWindow):
             # un grupo que no está dibujado (el rosa de "All samples").
             _src_short = {"best": "Best age", "6_38": "²⁰⁶Pb/²³⁸U",
                           "7_35": "²⁰⁷Pb/²³⁵U", "7_6": "²⁰⁷Pb/²⁰⁶Pb",
-                          "concordia": "concordia ages"}.get(
+                          "concordia": "concordia ages",
+                          "pbc": "Pb-corrected ²⁰⁶Pb/²³⁸U"}.get(
                 getattr(self, "calc_wmean_source_key", "best"), "Best age")
             _age_groups = [g for g in (
                 (f"Weighted mean ({_src_short})", _wm_items),
@@ -50148,6 +53025,11 @@ class MainWindow(QMainWindow):
             final_xlim, final_ylim = self._conc_contain(
                 final_xlim, final_ylim, _sel_pts, _grp_ells)
         ax.set_xlim(final_xlim)
+        self._conc_draw_note(ax, _p5cfg)
+        if (ax.get_title() and self._conc_title_pad(_p5cfg, 0)
+                and not getattr(self, "_concordia_inset_active", False)):
+            ax.set_title(ax.get_title(), fontsize=12, fontweight="bold",
+                         pad=self._conc_title_pad(_p5cfg, 6))
         ax.set_ylim(final_ylim)
         self._concordia_toolbar.update()
 
@@ -50220,15 +53102,19 @@ class MainWindow(QMainWindow):
         _bword = {"sample": "sample group(s)",
                   "classes": "class(es)"}.get(
                       "classes" if _classes_on else _color_by, "set bucket(s)")
+        _lv = f"{100 * self._conc_conf:.0f}%"
+        _what = {"ellipse": f"{_lv} uncertainty ellipse(s)",
+                 "cross": f"{_lv} error cross(es)",
+                 "center": "analysis(es) drawn as points"}[self._conc_symbol]
         if samples_filter is not None and len(samples_filter) == 1:
             sample_name = next(iter(samples_filter))
             msg = (f"Concordia ({sample_name}): {_lead} "
                 f"across {n_buckets_plotted} {_bword}, "
-                f"{n_ellipses_drawn} 95% uncertainty ellipse(s)")
+                f"{n_ellipses_drawn} {_what}")
         else:
             msg = (f"Concordia: {_lead} across "
                 f"{n_buckets_plotted} {_bword}, {n_ellipses_drawn} "
-                f"95% uncertainty ellipse(s)")
+                f"{_what}")
         if _ramp_on and _ramp_na:
             msg += (f" · ramp: {_ramp_na} grain(s) without "
                     f"{self._ramp_var_label(_rcfg['var'])} (grey)")
@@ -50248,7 +53134,7 @@ class MainWindow(QMainWindow):
         # excluidos mostrados; aquí se aclara cuántos son y si están en gris.
         if n_excluded > 0:
             _shown = "shown in grey" if concordia_show_excluded else "hidden"
-            msg += f"; {n_excluded} excluded by Panel 4 ({_shown})"
+            msg += f"; {n_excluded} excluded ({_shown})"
         # §7.12 Halpin-2: detalle del cúmulo (cluster/relaxed/single + n) por
         # bucket, filtrado a la muestra graficada en modo per-sample.
         _, _halpin_suffix = self._halpin_status_summary(samples_filter)
@@ -50258,9 +53144,10 @@ class MainWindow(QMainWindow):
             (group_mode, disc_summ, anchored_s, anchor_ma_s,
              is_tw_d) = discordia_info
             def _du_(t, hw):     # capa 1: hw = half-width del IC 95% (no σ)
-                if hw is None or hw < 0.5:
-                    return f"{t:.0f}"
-                return f"{t:.0f}±{hw:.0f}"
+                d = self._age_dec(0)
+                if hw is None or round(hw, d) == 0:
+                    return f"{t:.{d}f}"
+                return f"{t:.{d}f}±{hw:.{d}f}"
             _anc_txt = f", anchored {anchor_ma_s:.0f} Ma" if anchored_s else ""
             if group_mode == "combined":
                 (_, c1, h1, c2, h2, mswd_d, n_d, nroots,
@@ -50319,13 +53206,15 @@ class MainWindow(QMainWindow):
         """
         if not self.current_project:
             return
-        # 0 Wetherill · 1 Side-by-side Wetherill · 2 Tera-Wasserburg. El
-        # side-by-side siempre es Wetherill (su builder no tiene TW).
+        # 0 Wetherill · 1 Side-by-side Wetherill · 2 Tera-Wasserburg ·
+        # 3 Stacked Tera-Wasserburg (el side-by-side en filas: comparte su
+        # contenido, `concordia_sbs_*`).
         space = "tw" if idx == 2 else "wetherill"
         _p5 = self.projects[self.current_project].setdefault(
             "panel5_config", {})
         _p5["concordia_space"] = space
-        _p5["concordia_sbs_on"] = (idx == 1)
+        _p5["concordia_sbs_on"] = idx in (1, 3)
+        _p5["concordia_tw_stack"] = (idx == 3)
         label = self._concordia_space_combo.itemText(idx)
         self.statusBar().showMessage(
             f"Concordia diagram changed to '{label}'. Press Plot it! to "
@@ -50666,6 +53555,10 @@ class MainWindow(QMainWindow):
         # propio contenido (`_SBS_OWN_KEYS`). `K()` da la clave REAL de cada
         # ajuste de color/elipses según el diagrama que se está editando.
         _is_sbs = bool(cfg.get("concordia_sbs_on"))
+        # 2026-12-31: el Tera-Wasserburg apilado edita el MISMO contenido que
+        # el side-by-side; no lleva espaciado, inclinación ni nombres por la
+        # curva, y su ventana sí tiene los dos ejes.
+        _is_twst = _is_sbs and bool(cfg.get("concordia_tw_stack"))
 
         def K(key):
             return _SBS_OWN_KEYS.get(key, key) if _is_sbs else key
@@ -50747,6 +53640,13 @@ class MainWindow(QMainWindow):
         sbs_box, sbs_layout = _indent()
         sbs_layout.setContentsMargins(0, 0, 0, 6)   # es TODO el paso 1 aquí
         sbs_layout.addWidget(_hint(
+            "One Tera-Wasserburg concordia per sample, top to bottom in the "
+            "order of Projects & Samples — drag them there to reorder. They "
+            "share the X axis: the same horizontal position is the same age "
+            "in every row. Samples, colors and ellipses are those of the "
+            "side-by-side: changing them here changes them there. "
+            "Double-click a name on the plot to edit it; drag it to place it."
+            if _is_twst else
             "One concordia per sample, left to right in the order of "
             "Projects & Samples — drag them there to reorder. They share the "
             "Y axis: the same height is the same age in every diagram. "
@@ -50861,6 +53761,10 @@ class MainWindow(QMainWindow):
             "(1.18); a smaller spacing\nbrings them closer and the frame "
             "narrows instead. Ignored when Style ▸ Proportions is locked.")
         sbs_layout.addWidget(sbs_keep_chk)
+        for _w_ in (_gap_lbl, sbs_gap_edit, _tilt_lbl, sbs_tilt_edit,
+                    sbs_keep_chk):
+            if _is_twst:
+                _w_.hide()
         # Dónde van los nombres de las muestras (decisión de Guillermo).
         _nm_row = QHBoxLayout()
         _nm_row.setSpacing(6)
@@ -50953,6 +53857,78 @@ class MainWindow(QMainWindow):
         # §47 + 2026-07-22: opacidad de relleno y grosor de contorno. Vivían en
         # Appearance; Ola 15 los junta con lo demás que define cómo se dibuja
         # cada grano (igual que la opacidad de las líneas del spider en §96).
+        # N12 (2026-12-31, petición de Alexander Iriondo): símbolo, nivel de
+        # confianza (= el tamaño de la elipse) y tamaño del centro.
+        _sy_row = QHBoxLayout()
+        _sy_row.setSpacing(8)
+
+        def _sy_cap(text):
+            lb = QLabel(text)
+            lb.setStyleSheet(_dimmable_qss(
+                "font-size: 12px; background: transparent;"))
+            _sy_row.addWidget(lb)
+            return lb
+        _sy_cap("Draw as:")
+        ell_sym_combo = QComboBox()
+        for _t_, _v_ in (("Ellipse", "ellipse"), ("Error cross", "cross"),
+                         ("Center only", "center")):
+            ell_sym_combo.addItem(_t_, _v_)
+        self._apply_combo_style(ell_sym_combo)
+        ell_sym_combo.setToolTip(
+            "Ellipse: the joint uncertainty of the two ratios, with their "
+            "correlation.\n"
+            "Error cross: the uncertainty of each ratio on its own (it does "
+            "not show\nthe correlation; at 95% each arm is 1.96σ, shorter "
+            "than the ellipse).\n"
+            "Center only: just the point, no uncertainty.")
+        ell_sym_combo.setCurrentIndex(max(0, ell_sym_combo.findData(
+            cfg.get(K("concordia_ellipse_symbol")) or "ellipse")))
+        _sy_row.addWidget(ell_sym_combo)
+        _sy_row.addSpacing(10)
+        _conf_cap = _sy_cap("Confidence:")
+        ell_conf_combo = QComboBox()
+        for _v_ in self.CONC_CONF_LEVELS:
+            ell_conf_combo.addItem(f"{100 * _v_:.0f} %", _v_)
+        self._apply_combo_style(ell_conf_combo)
+        ell_conf_combo.setToolTip(
+            "The size of an ellipse IS its confidence level: 95 % (default) "
+            "is the\nregion that contains the true ratios 95 times out of "
+            "100. A lower level\ndraws smaller ellipses from the same data. "
+            "State the level in the figure\nor its caption. Drawing only: "
+            "no age or filter changes.")
+        ell_conf_combo.setCurrentIndex(max(0, ell_conf_combo.findData(
+            cfg.get(K("concordia_ellipse_conf")) or 0.95)))
+        _sy_row.addWidget(ell_conf_combo)
+        _sy_row.addSpacing(10)
+        _sy_cap("Center size:")
+        ell_ctr_edit = QLineEdit()
+        ell_ctr_edit.setFixedWidth(48)
+        _ctr0 = cfg.get(K("concordia_center_size"))
+        ell_ctr_edit.setText("" if _ctr0 is None else f"{float(_ctr0):g}")
+        ell_ctr_edit.setPlaceholderText("auto")
+        ell_ctr_edit.setToolTip("Size of the point at the center of each "
+                                "analysis, in points (blank = auto).")
+        _sy_row.addWidget(ell_ctr_edit)
+        _sy_row.addStretch()
+        gr_l.addLayout(_sy_row)
+        conf_note_check = QCheckBox("Write the confidence level on the plot")
+        conf_note_check.setStyleSheet("QCheckBox { font-size: 12px; }")
+        conf_note_check.setToolTip(
+            "A small note above the top right corner of the frame.")
+        conf_note_check.setChecked(bool(cfg.get(K("concordia_conf_note"))))
+        gr_l.addWidget(conf_note_check)
+
+        def _sync_sym(*_a):
+            _has = ell_sym_combo.currentData() != "center"
+            for _w_ in (_conf_cap, ell_conf_combo, conf_note_check):
+                _w_.setEnabled(_has)
+        _sync_sym()
+        ell_sym_combo.currentIndexChanged.connect(_sync_sym)
+        # Un nivel distinto del de siempre hay que decirlo: la nota se marca
+        # sola al elegirlo (y se puede quitar).
+        ell_conf_combo.activated.connect(
+            lambda *_a: ell_conf_combo.currentData() != 0.95
+            and conf_note_check.setChecked(True))
         _ell_row = QHBoxLayout()
         _ell_row.setSpacing(8)
         _ell_cap = QLabel("Fill opacity (0–1):")
@@ -50988,17 +53964,64 @@ class MainWindow(QMainWindow):
         _ell_row.addWidget(ell_lw_edit)
         _ell_row.addStretch()
         gr_l.addLayout(_ell_row)
-        show_excl_check = QCheckBox(
-            "Show excluded analyses (grey, dashed, no fill)")
+        show_excl_check = QCheckBox("Show excluded analyses")
         show_excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         show_excl_check.setToolTip(
-            "Analyses excluded by the Panel 4 filter. On (default): drawn as\n"
-            "grey ellipses (no fill, dashed border) so you can see the\n"
-            "(dis)concordance. Off: hidden. The exclusion criterion is set in\n"
-            "Panel 4 → U-Pb → Weighted mean.")
+            "Analyses excluded by hand or in U-Pb ▸ Age discrimination. On\n"
+            "(default): drawn BEHIND the others, with the look chosen below.\n"
+            "Off: hidden. The exclusion criterion is set in\n"
+            "U-Pb ▸ Age discrimination.")
         show_excl_check.setChecked(
             bool(cfg.get(K("concordia_show_excluded"), True)))
         gr_l.addWidget(show_excl_check)
+        # 2026-12-30: el aspecto de las excluidas. Vacío = el de siempre.
+        _xs0 = cfg.get(K("concordia_excluded_style")) or {}
+        _xs_box = QWidget()
+        _xs_box.setStyleSheet("background: transparent;")
+        _xs_row = QHBoxLayout(_xs_box)
+        _xs_row.setContentsMargins(24, 0, 0, 2)
+        _xs_row.setSpacing(6)
+
+        def _xs_cap(text):
+            lb = QLabel(text)
+            lb.setStyleSheet(_dimmable_qss(
+                "font-size: 12px; background: transparent;"))
+            _xs_row.addWidget(lb)
+        _xs_color = [_xs0.get("color")]
+        _xs_cap("Color:")
+        _xs_row.addWidget(self._color_swatch_button(
+            _xs_color, self._CONC_EXCL_COLOR, "Excluded analyses",
+            "Color of the outline, the fill and the center of the excluded "
+            "analyses."))
+        _xs_cap("Line:")
+        _xs_ls = QComboBox()
+        _xs_ls.addItem("Auto", None)
+        for _c_, _l_ in _P5_LINE_STYLES:
+            _xs_ls.addItem(_l_, _c_)
+        self._apply_combo_style(_xs_ls)
+        _xs_ls.setToolTip("Outline style of the excluded ellipses (auto = "
+                          + ("dotted" if _is_sbs else "dashed") + ").")
+        _xs_ls.setCurrentIndex(max(0, _xs_ls.findData(_xs0.get("ls"))))
+        _xs_row.addWidget(_xs_ls)
+        _xs_cap("Width:")
+        _xs_lw = QLineEdit("" if _xs0.get("lw") is None
+                           else f"{float(_xs0['lw']):g}")
+        _xs_lw.setFixedWidth(48)
+        _xs_lw.setPlaceholderText("auto")
+        _xs_lw.setToolTip("Outline width of the excluded ellipses.")
+        _xs_row.addWidget(_xs_lw)
+        _xs_cap("Fill:")
+        _xs_fill = QLineEdit("" if _xs0.get("fill") is None
+                             else f"{float(_xs0['fill']):g}")
+        _xs_fill.setFixedWidth(48)
+        _xs_fill.setPlaceholderText("auto")
+        _xs_fill.setToolTip("Fill opacity of the excluded ellipses, from 0 "
+                            "(no fill) to 1.")
+        _xs_row.addWidget(_xs_fill)
+        _xs_row.addStretch()
+        gr_l.addWidget(_xs_box)
+        show_excl_check.toggled.connect(_xs_box.setEnabled)
+        _xs_box.setEnabled(show_excl_check.isChecked())
         # §7.12 v2a-2: anillar los granos del cúmulo fuera del rango Hf coherente.
         halpin_oor_check = QCheckBox(
             "Halpin: show Hf data out of coherent range (red ring)")
@@ -51007,7 +54030,7 @@ class MainWindow(QMainWindow):
             "Rings (red) the cluster grains whose εHf(t) does NOT overlap the\n"
             "cluster's weighted-mean εHf(t) within 2σ — possible xenocrysts.\n"
             "Requires the Halpin method + 'Report Hf isotopic coherence'\n"
-            "(Panel 4 → U-Pb → §8 Halpin). Off (default): no rings.")
+            "(U-Pb ▸ Halpin method). Off (default): no rings.")
         halpin_oor_check.setChecked(
             bool(cfg.get("concordia_show_halpin_oor", False)))
         # (Halpin tiene su propia sección, después de Insets — 2026-09-27.)
@@ -51142,7 +54165,8 @@ class MainWindow(QMainWindow):
         _sr_w, _sr_read = self._build_set_ramp_section(
             cfg, K("concordia_set_ramp"),
             uns_color=cfg.get(K("concordia_unassigned_fill")) or "#888888",
-            fallback_var=(cfg.get(K("concordia_ramp")) or {}).get("var"))
+            fallback_var=(cfg.get(K("concordia_ramp")) or {}).get("var"),
+            bars_option=("rows" if _is_twst else True) if _is_sbs else False)
         _sr_l.addWidget(_sr_w)
         _smr_box, _smr_l = _indent()
         _smr_w, _smr_read = self._build_set_ramp_section(
@@ -51151,8 +54175,11 @@ class MainWindow(QMainWindow):
             by="sample",
             only_samples=(list(cfg.get("concordia_sbs_samples") or [])
                           if _is_sbs else None),
-            bars_option=_is_sbs)
+            bars_option=_is_sbs and not _is_twst)
         _smr_l.addWidget(_smr_w)
+        _setleg, _setleg_read = self._set_legend_check(
+            cfg, K("concordia_set_legend"))
+        _set_l.addWidget(_setleg)
         for _w_ in (_rb_c[4], _one_box, _rb_c[0], _smp_ov_box, _rb_c[1],
                     _set_box, _rb_c[2], _rb_c[3], _var_box, _rb_c[5],
                     _sr_box, _rb_c[6], _smr_box):
@@ -51207,7 +54234,7 @@ class MainWindow(QMainWindow):
             "How the discordia lines are split:\n"
             "Whole sample / All together: one line over everything shown.\n"
             "Sample: one per sample.\n"
-            "Set — within each sample: one per (sample, set), like Panel 4's "
+            "Set — within each sample: one per (sample, set), like the "
             "set grouping 'per sample'.\n"
             "Set — pooled across samples: the same-named set from every "
             "sample in one.")
@@ -51216,7 +54243,7 @@ class MainWindow(QMainWindow):
         _gb_row.addStretch()
         _gb_hint = _hint(
             "Groups the discordia lines. The weighted mean and the group "
-            "concordia ages keep their own grouping (U-Pb ▸ Calculations).",
+            "concordia ages keep their own grouping (U-Pb ▸ U-Pb ages).",
             size=11)
         _mode_state = [_mode_init]
 
@@ -51312,9 +54339,9 @@ class MainWindow(QMainWindow):
             "age source (e.g. per cutoff), same grouping, same sets and the "
             "same rule for analyses without a set. The age is chosen in the "
             "Weighted mean tab (Settings ▸ Content ▸ 2 · Age); the grouping "
-            "in U-Pb ▸ Calculations ▸ Weighted mean.\n"
+            "in U-Pb ▸ U-Pb ages ▸ Group mean.\n"
             "• Concordia age (Ludwig 1998) — exactly as Table 2 computes "
-            "it (U-Pb ▸ Calculations ▸ Concordia age: its grouping, sets and "
+            "it (U-Pb ▸ U-Pb ages: its grouping, sets and "
             "the rule for "
             "analyses without a set); also draws its bold ellipse on the curve "
             "(Wetherill only). 'n = 4 of 11' means that, of the 11 analyses of "
@@ -51368,7 +54395,7 @@ class MainWindow(QMainWindow):
                              f" · n = {_r.get('n', '')}")
             _c = _cres.get(_gk)
             if _c:
-                _bits.append(f"concordia {_c['t']:.1f} Ma")
+                _bits.append(f"concordia {_c['t']:.{self._age_dec(1)}f} Ma")
             _ag_rows[self._age_group_id(_gk)] = (_nm[0], "  —  ".join(_bits))
         for _gid, (_name, _vals) in _ag_rows.items():
             _cb = QCheckBox(f"{_name}   {_vals}")
@@ -51452,7 +54479,8 @@ class MainWindow(QMainWindow):
         _win_grp = QButtonGroup(dlg)
         _rb_wauto = QRadioButton("Automatic — fits the ellipses")
         _rb_wages = QRadioButton("Concordia age range (Ma)")
-        _rb_waxes = QRadioButton("Y range (²⁰⁶Pb/²³⁸U)" if _is_sbs
+        _rb_waxes = QRadioButton("Y range (²⁰⁶Pb/²³⁸U)"
+                                 if _is_sbs and not _is_twst
                                  else "Axis ranges (isotope ratios)")
         _rb_wauto.setToolTip(
             "Frames the data automatically. The concordia crosses the plot "
@@ -51502,12 +54530,13 @@ class MainWindow(QMainWindow):
         _wa0, _wa1 = _wle(_wsty0.get("age_min")), _wle(_wsty0.get("age_max"))
         _wx0, _wx1 = _wle(_wsty0.get("xmin")), _wle(_wsty0.get("xmax"))
         _wy0, _wy1 = _wle(_wsty0.get("ymin")), _wle(_wsty0.get("ymax"))
-        _xlab, _ylab = (("²³⁸U/²⁰⁶Pb", "²⁰⁷Pb/²⁰⁶Pb") if _is_tw
+        _xlab, _ylab = (("²³⁸U/²⁰⁶Pb", "²⁰⁷Pb/²⁰⁶Pb") if _is_tw or _is_twst
                         else ("²⁰⁷Pb/²³⁵U", "²⁰⁶Pb/²³⁸U"))
         _w_ages_row = _wrow("", _wa0, _wa1)
         _w_x_row = _wrow(_xlab, _wx0, _wx1)
-        _w_y_row = _wrow("" if _is_sbs else _ylab, _wy0, _wy1)
-        _w_x_row.setVisible(not _is_sbs)
+        _w_y_row = _wrow("" if _is_sbs and not _is_twst else _ylab,
+                         _wy0, _wy1)
+        _w_x_row.setVisible(not _is_sbs or _is_twst)
         for _w_ in (_rb_wauto, _rb_wages, _w_ages_row, _rb_waxes,
                     _w_x_row, _w_y_row):
             _win_l.addWidget(_w_)
@@ -51550,7 +54579,7 @@ class MainWindow(QMainWindow):
             _msg = ""
             if _t:
                 try:
-                    if float(_t) <= 0:
+                    if _typed_float(_t) <= 0:
                         _msg = "Use a positive number of Ma."
                 except ValueError:
                     _msg = "Not a number — it will be ignored (automatic)."
@@ -51574,7 +54603,7 @@ class MainWindow(QMainWindow):
             def _n(e):
                 try:
                     t = e.text().strip()
-                    return float(t) if t else None
+                    return _typed_float(t) if t else None
                 except ValueError:
                     return None
             _st = _n(_age_step_e)
@@ -51583,7 +54612,7 @@ class MainWindow(QMainWindow):
                    "age_min": _n(_wa0), "age_max": _n(_wa1),
                    "ymin": _n(_wy0), "ymax": _n(_wy1),
                    "age_step": _st if _st and _st > 0 else None}
-            if not _is_sbs:
+            if not _is_sbs or _is_twst:
                 out["xmin"], out["xmax"] = _n(_wx0), _n(_wx1)
             return out
 
@@ -52016,7 +55045,7 @@ class MainWindow(QMainWindow):
 
                 def _set_fw(_t, _d=_ins):
                     try:
-                        _d["frame_lw"] = (float(_t) if _t.strip() else None)
+                        _d["frame_lw"] = (_typed_float(_t) if _t.strip() else None)
                     except ValueError:
                         pass
                 _fwe.textChanged.connect(_set_fw)
@@ -52309,7 +55338,11 @@ class MainWindow(QMainWindow):
         # blitting es dueño de los límites) y log (ejes lineales).
         _style_box, _style_read = self._build_style_section(
             self._p5_style("concordia_style"),
-            hide={"markers", "samples", "xrange", "yrange", "log"},
+            # La cuadrícula tampoco en los dos diagramas de varias muestras
+            # (2026-12-31, Guillermo): ahí un eje es la posición de cada
+            # concordia, no una escala, y nunca se dibuja.
+            hide=({"markers", "samples", "xrange", "yrange", "log"}
+                  | ({"grid"} if _is_sbs else set())),
             # 2026-09-29: el rango de edades se mudó a Content ▸ 4 · Ages &
             # age-range (junto a los límites por razones).
             age_range=False,
@@ -52326,7 +55359,7 @@ class MainWindow(QMainWindow):
         # propio que nunca se apaga (la nota de "sin leyenda" es de la
         # leyenda de sets).
         _leg_lay = getattr(_style_box, "legend_layout", None)
-        if _is_sbs and _leg_lay is not None:
+        if _is_sbs and not _is_twst and _leg_lay is not None:
             _nm_blk = QWidget()
             _nm_blk.setProperty("p5KeepEnabled", True)
             _nm_blk.setStyleSheet("background: transparent;")
@@ -52374,12 +55407,12 @@ class MainWindow(QMainWindow):
                 except ValueError:
                     cfg["concordia_sbs_names_age"] = None
                 try:
-                    _g = float(sbs_gap_edit.text().strip())
+                    _g = _typed_float(sbs_gap_edit.text())
                     cfg["concordia_sbs_spacing"] = min(max(_g, 0.05), 5.0)
                 except ValueError:
                     pass
                 try:
-                    _tl = float(sbs_tilt_edit.text().strip())
+                    _tl = _typed_float(sbs_tilt_edit.text())
                     cfg["concordia_sbs_tilt"] = min(max(_tl, -75.0), 75.0)
                 except ValueError:
                     pass
@@ -52397,6 +55430,16 @@ class MainWindow(QMainWindow):
 
             # ── 2 · Grains ───────────────────────────────────────────────────────
             cfg[K("concordia_show_excluded")] = show_excl_check.isChecked()
+            _xs = {"color": _xs_color[0], "ls": _xs_ls.currentData()}
+            for _k, _w, _top in (("lw", _xs_lw, 20.0), ("fill", _xs_fill, 1.0)):
+                _t = _w.text().strip()
+                if _t:
+                    try:
+                        _xs[_k] = max(0.0, min(_top, _typed_float(_t)))
+                    except ValueError:
+                        _xs[_k] = _xs0.get(_k)       # ilegible: lo que había
+            cfg[K("concordia_excluded_style")] = {
+                k: v for k, v in _xs.items() if v is not None}
             if not _is_sbs:
                 cfg["concordia_show_halpin_oor"] = halpin_oor_check.isChecked()
             # §47: alpha de relleno de elipses. Vacío → None (auto, defaults por
@@ -52408,6 +55451,20 @@ class MainWindow(QMainWindow):
                 try:
                     cfg[K("concordia_ellipse_alpha")] = max(
                         0.0, min(1.0, float(_ea_txt)))
+                except ValueError:
+                    pass
+            # N12: símbolo, nivel y centro.
+            cfg[K("concordia_ellipse_symbol")] = ell_sym_combo.currentData()
+            cfg[K("concordia_ellipse_conf")] = ell_conf_combo.currentData()
+            cfg[K("concordia_conf_note")] = conf_note_check.isChecked()
+            _ctr_txt = ell_ctr_edit.text().strip()
+            if not _ctr_txt:
+                cfg[K("concordia_center_size")] = None
+            else:
+                try:
+                    _ctr_v = _typed_float(_ctr_txt)
+                    if _ctr_v > 0:
+                        cfg[K("concordia_center_size")] = min(_ctr_v, 40.0)
                 except ValueError:
                     pass
             # Grosor de línea: vacío → None (auto 0.6); inválido/≤0 → lo previo.
@@ -52428,6 +55485,7 @@ class MainWindow(QMainWindow):
                 4: "single", 5: "set_ramp",
                 6: "sample_ramp"}.get(_cb_grp.checkedId(), "set")
             cfg[K("concordia_set_ramp")] = _sr_read()
+            cfg[K("concordia_set_legend")] = _setleg_read()
             cfg[K("concordia_sample_ramp")] = _smr_read()
             cfg[K("concordia_single_color")] = _one_read()
             cfg[K("concordia_unassigned_fill")] = _uns_fill_state[0]
@@ -52469,7 +55527,7 @@ class MainWindow(QMainWindow):
             cfg["concordia_discordia_exterr"] = exterr_check.isChecked()
             cfg["concordia_discordia_anchor"] = anchor_check.isChecked()
             try:
-                _anc_ma = float(anchor_edit.text().strip())
+                _anc_ma = _typed_float(anchor_edit.text())
                 if _anc_ma < 0:
                     _anc_ma = 0.0
             except ValueError:
@@ -52762,10 +55820,10 @@ class MainWindow(QMainWindow):
         show_excl_check = QCheckBox("Show excluded analyses (grey, hollow)")
         show_excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         show_excl_check.setToolTip(
-            "Analyses excluded by the Panel 4 filter. Off (default): hidden.\n"
+            "Analyses excluded by hand or in U-Pb ▸ Age discrimination. Off (default): hidden.\n"
             "On: drawn as grey hollow markers (not in any group mean). If the\n"
             "Hf gate \"Drop analyses excluded from the U-Pb weighted mean\"\n"
-            "(Panel 4 → Hf) is on, their εHf(t) is blank and cannot be shown."
+            "(Hf ▸ Excluded analyses) is on, their εHf(t) is blank and cannot be shown."
         )
         show_excl_check.setChecked(bool(show_excl_initial))
         excl_layout.addWidget(show_excl_check)
@@ -52790,7 +55848,7 @@ class MainWindow(QMainWindow):
             "Rings (red) the cluster grains whose εHf(t) does NOT overlap the\n"
             "cluster's weighted-mean εHf(t) within 2σ — possible xenocrysts.\n"
             "Requires the Halpin method + 'Report Hf isotopic coherence'\n"
-            "(Panel 4 → U-Pb → §8 Halpin). Off (default): no rings."
+            "(U-Pb ▸ Halpin method). Off (default): no rings."
         )
         halpin_oor_check.setChecked(
             bool(cfg.get("hf_show_halpin_outliers", False))
@@ -52877,6 +55935,8 @@ class MainWindow(QMainWindow):
         _hf_set_row.addWidget(_hf_set_lbl, 1)
         _hf_set_row.addWidget(_hf_set_btn)
         _hf_set_l.addLayout(_hf_set_row)
+        _setleg, _setleg_read = self._set_legend_check(cfg, "hf_set_legend")
+        _hf_set_l.addWidget(_setleg)
         # Variable → rampa continua o clases (misma variable para las dos).
         _hf_var_box, _hf_var_l = _hf_indent()
         _hf_ramp_box, _hf_ramp_read = self._build_ramp_section(
@@ -52962,7 +56022,7 @@ class MainWindow(QMainWindow):
         dm_check.setToolTip(
             "Draw the depleted-mantle evolution curve in epsilon units\n"
             "(Blichert-Toft & Albarède 1997), relative to the CHUR chosen in\n"
-            "Panel 4 → Hf."
+            "Hf (left rail)."
         )
         dm_check.setChecked(bool(dm_initial))
         res_layout.addWidget(dm_check)
@@ -53282,7 +56342,7 @@ class MainWindow(QMainWindow):
         group_mean_check.setToolTip(
             "Draw a horizontal weighted-mean εHf(t) ± 2σ band per group,\n"
             "bounded to the group's age range and annotated with its value.\n"
-            "Grouping follows Panel 4 (None / Sample / Set) — set it there.\n"
+            "Grouping (sample / set) is the one in U-Pb ▸ U-Pb ages.\n"
             "Excluded analyses never enter the mean."
         )
         group_mean_check.setChecked(bool(group_mean_initial))
@@ -53475,7 +56535,7 @@ class MainWindow(QMainWindow):
                 "Show U-Pb-excluded analyses (grey, hollow)")
             box_show_excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
             box_show_excl_check.setToolTip(
-                "Analyses excluded by the Panel 4 filter. Off (default): hidden.\n"
+                "Analyses excluded by hand or in U-Pb ▸ Age discrimination. Off (default): hidden.\n"
                 "On: drawn as grey hollow circles (never in any box or mean).\n"
                 "With TDM-C* the E-Hf gate blanks their value → cannot be shown;\n"
                 "single-stage TDM keeps it.")
@@ -53545,7 +56605,7 @@ class MainWindow(QMainWindow):
             cfg["hf_show_crustal"] = crustal_check.isChecked()
             # Parsear el Lu/Hf cortical; rango sano, fallback al valor previo.
             try:
-                _luhf = float(luhf_edit.text().strip())
+                _luhf = _typed_float(luhf_edit.text())
                 if not (0.0 < _luhf < 0.1):
                     raise ValueError
             except ValueError:
@@ -53572,7 +56632,7 @@ class MainWindow(QMainWindow):
             # §Ola13d — estilo de esas líneas y la línea rotulada con la razón.
             def _fnum(edit, lo, hi, fallback):
                 try:
-                    v = float(edit.text().strip())
+                    v = _typed_float(edit.text())
                 except ValueError:
                     return fallback
                 return v if lo <= v <= hi else fallback
@@ -53595,7 +56655,7 @@ class MainWindow(QMainWindow):
             }
             cfg["hf_reservoir_labels"] = reservoir_lbl_check.isChecked()
             try:
-                _cls_v = float(curve_lbl_size_edit.text().replace(",", "."))
+                _cls_v = _typed_float(curve_lbl_size_edit.text())
                 cfg["hf_curve_label_size"] = _cls_v if 4 <= _cls_v <= 40 else None
             except ValueError:
                 cfg["hf_curve_label_size"] = None
@@ -53611,7 +56671,7 @@ class MainWindow(QMainWindow):
                                         if hist_color_group.checkedId() == 1
                                         else "stacked")
                 try:
-                    _bw = float(binwidth_edit.text().strip())
+                    _bw = _typed_float(binwidth_edit.text())
                     if not (0.0 < _bw <= 2000.0):
                         raise ValueError
                 except ValueError:
@@ -53634,6 +56694,7 @@ class MainWindow(QMainWindow):
                                   5: "set_ramp", 6: "sample_ramp"}.get(
                                       _hf_cb_grp.checkedId(), "sample")
             cfg["hf_set_ramp"] = _hf_sr_read()
+            cfg["hf_set_legend"] = _setleg_read()
             cfg["hf_sample_ramp"] = _hf_smr_read()
             cfg["hf_single_color"] = _hf_one_read()
             cfg["hf_sample_marker"] = _hf_mk_chk.isChecked()
@@ -53697,7 +56758,8 @@ class MainWindow(QMainWindow):
         space = cfg.get("concordia_space", "wetherill")
         self._concordia_space_combo.blockSignals(True)
         self._concordia_space_combo.setCurrentIndex(
-            1 if cfg.get("concordia_sbs_on")
+            (3 if cfg.get("concordia_tw_stack") else 1)
+            if cfg.get("concordia_sbs_on")
             else 2 if space == "tw" else 0)
         self._concordia_space_combo.blockSignals(False)
         # Age distribution: su diagrama (Age distribution / Radial plot).
@@ -53841,7 +56903,9 @@ class MainWindow(QMainWindow):
                 self._concordia_ax.text(
                     0.5, 0.5,
                     "Pick at least two samples in Settings ▸\n"
-                    "Side-by-side Wetherill ▸ 1 · Samples",
+                    + ("Stacked Tera-Wasserburg" if cfg0.get(
+                        "concordia_tw_stack") else "Side-by-side Wetherill")
+                    + " ▸ 1 · Samples",
                     transform=self._concordia_ax.transAxes, ha="center",
                     va="center", fontsize=11, color="#9ab0c8", style="italic")
                 self._concordia_canvas.draw_idle()
@@ -53852,17 +56916,25 @@ class MainWindow(QMainWindow):
             self._concordia_canvas.draw_idle()
             self._hl_run_flash(self._concordia_canvas)
             _na = getattr(self, "_sbs_ramp_na", 0)
+            _twst = bool(cfg0.get("concordia_tw_stack"))
             if self._sbs_freeze_released:
                 # Lo suelta `_apply_p5_frozen_limits`; se dice aquí porque
                 # este mensaje pisaría cualquier otro (2026-09-28).
                 self.statusBar().showMessage(
-                    "Side-by-side: the layout changed, so the frozen framing "
+                    ("Stacked Tera-Wasserburg" if _twst else "Side-by-side")
+                    + ": the layout changed, so the frozen framing "
                     "(🔒) was released — the graph re-frames to the samples "
                     "shown. Click 🔒 to freeze the new framing.", 9000)
                 return
             self.statusBar().showMessage(
-                f"Concordia: {n} samples side by side — the shared Y axis "
-                "(²⁰⁶Pb/²³⁸U) correlates them in time."
+                (f"Concordia: {n} samples stacked — the shared X axis "
+                 "(²³⁸U/²⁰⁶Pb) correlates them in time."
+                 + (f" {self._tw_rows_out} excluded analyses do not fit and "
+                    "are not drawn (set Axis ranges to include them)."
+                    if getattr(self, "_tw_rows_out", 0) else "")
+                 if _twst else
+                 f"Concordia: {n} samples side by side — the shared Y axis "
+                 "(²⁰⁶Pb/²³⁸U) correlates them in time.")
                 + (f" · ramp: {_na} grain(s) without a value (grey)"
                    if _na else ""), 6000)
             return
@@ -53889,7 +56961,7 @@ class MainWindow(QMainWindow):
             sample_name = active[0] if active else ""
         if not sample_name:
             self.statusBar().showMessage(
-                "Concordia: no active sample to plot. Activate a sample in Panel 1.",
+                "Concordia: no active sample to plot. Tick a sample in Projects & Samples.",
                 5000,
             )
             return
@@ -53999,7 +57071,7 @@ class MainWindow(QMainWindow):
         self._blit_animated()
 
 
-    def _blit_animated(self):
+    def _blit_animated(self, to_screen=True):
         """
         Pinta un frame durante pan/zoom interactivo.
 
@@ -54037,7 +57109,10 @@ class MainWindow(QMainWindow):
             self._concordia_ax.draw_artist(artist)
 
         # 3. blit copia los píxeles del buffer al widget en pantalla
-        self._concordia_canvas.blit(self._concordia_ax.bbox)
+        if to_screen:
+            self._concordia_canvas.blit(self._concordia_ax.bbox)
+        else:
+            self._concordia_canvas.update()
 
 
     def _on_concordia_motion(self, event):
@@ -54727,9 +57802,11 @@ class MainWindow(QMainWindow):
         reg["items"].append({"id": vid, "name": name, "content": snap})
         sk = _P5_VERSION_KINDS[kind][1]
         views = cfg.setdefault(sk, {}).setdefault("views", {})
-        sv = views.get(_version_view_key(kind, src))
-        if isinstance(sv, dict):
-            views[_version_view_key(kind, vid)] = copy.deepcopy(sv)
+        for _ks, _kn in zip(_version_view_keys(kind, src),
+                            _version_view_keys(kind, vid)):
+            sv = views.get(_ks)
+            if isinstance(sv, dict):
+                views[_kn] = copy.deepcopy(sv)
         self._mark_dirty()
         self._p5s_version_go(dlg, kind, vid)
         self.statusBar().showMessage(
@@ -54769,8 +57846,8 @@ class MainWindow(QMainWindow):
             self._p5s_version_go(dlg, kind, other)
         reg["items"].remove(it)
         sk = _P5_VERSION_KINDS[kind][1]
-        ((cfg.get(sk) or {}).get("views") or {}).pop(
-            _version_view_key(kind, vid), None)
+        for _k in _version_view_keys(kind, vid):
+            ((cfg.get(sk) or {}).get("views") or {}).pop(_k, None)
         # Los paneles del compositor que la llevaban vuelven a "su pestaña".
         p6 = (self.projects.get(self.current_project) or {}).get(
             "panel6_config") or {}
@@ -55585,7 +58662,8 @@ class MainWindow(QMainWindow):
                 # tamaño (§105). Vacío o "auto" → el default del gráfico.
                 t = (e.text() or "").strip()
                 try:
-                    out[key] = None if t.lower() in ("", "auto") else float(t)
+                    out[key] = (None if t.lower() in ("", "auto")
+                                else _style_clamp(key, _typed_float(t)))
                 except ValueError:
                     out[key] = None
             return out
@@ -55684,6 +58762,8 @@ class MainWindow(QMainWindow):
         set_row.addWidget(set_lbl, 1)
         set_row.addWidget(set_btn)
         set_l.addLayout(set_row)
+        _setleg, _setleg_read = self._set_legend_check(cfg, f"{ns}_set_legend")
+        set_l.addWidget(_setleg)
         # Variable → rampa continua o clases (misma variable para las dos).
         var_box, var_l = self._dlg_indent()
         ramp_box, ramp_read = self._build_ramp_section(
@@ -55766,7 +58846,27 @@ class MainWindow(QMainWindow):
                      "note": note,
                      "single_read": one_read or (lambda: None),
                      "set_ramp_read": sr_read,
+                     "set_legend_read": _setleg_read,
                      "sample_ramp_read": smr_read}
+
+    @staticmethod
+    def _parse_aspect(text):
+        """"7:3", "7/3", "7 x 3" o "2.33" → "7:3" (o "2.33:1"); None si no es
+        una proporción entre 1:10 y 10:1."""
+        import re
+        parts = [t for t in re.split(r"\s*[:/x×]\s*",
+                                     str(text or "").strip().lower())]
+        if len(parts) == 1:
+            parts.append("1")
+        if len(parts) != 2:
+            return None
+        try:
+            a, b = (_typed_float(t) for t in parts)
+            if not (a > 0 and b > 0 and 0.1 <= a / b <= 10.0):
+                return None
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+        return f"{a:g}:{b:g}"
 
     def _build_style_section(self, style, hide=(), legend_entries=(),
                              style_key=None, marker_shape_note=None,
@@ -55872,7 +58972,7 @@ class MainWindow(QMainWindow):
             lay.setContentsMargins(10, 2, 0, 2)
             lay.setSpacing(4)
 
-        def _num(e, typ=float):
+        def _num(e, typ=_typed_float):
             # Vacío o "auto" (re-escribir "auto" vuelve al default) → None.
             t = e.text().strip()
             if not t or t.lower() == "auto":
@@ -56068,7 +59168,11 @@ class MainWindow(QMainWindow):
         aspect_combo = QComboBox()
         aspect_combo.setMinimumWidth(80)
         self._apply_combo_style(aspect_combo, font_size=12)
-        _PRESETS = ("1:1", "4:3", "3:2", "16:9", "2:1", "1:2")
+        # 2026-12-31 (Guillermo): más opciones, de apaisadas a verticales, y
+        # "Other…" para escribir cualquiera.
+        _PRESETS = ("1:1", "5:4", "4:3", "3:2", "16:10", "16:9", "2:1",
+                    "5:2", "3:1", "4:1", "4:5", "3:4", "2:3", "9:16", "1:2",
+                    "1:3")
         for _wh in _PRESETS:
             aspect_combo.addItem(_wh, _wh)
         _wa = style.get("aspect_wh") or "1:1"
@@ -56084,10 +59188,30 @@ class MainWindow(QMainWindow):
         # tiene sentido con "Lock proportions" marcado — si no, se puede
         # cambiar y no hace nada. Se grisea igual que el resto de las opciones
         # dependientes del programa (Halpin, Ti…).
-        aspect_combo.setEnabled(lock_chk.isChecked())
-        lock_chk.toggled.connect(aspect_combo.setEnabled)
+        aspect_combo.setMaxVisibleItems(20)
+        aspect_combo.addItem("Other…", "other")
+        _asp_other = _le(_wa, "7:3", 60)
+        _asp_other.setToolTip(
+            "Width : height, for example 7:3 or 1.6:1 (from 1:10 to 10:1).")
+
+        def _asp_value():
+            """La proporción elegida; lo escrito que no se entienda no cambia
+            la que había."""
+            v = aspect_combo.currentData()
+            return (v if v != "other"
+                    else self._parse_aspect(_asp_other.text()) or _wa)
+
+        def _sync_aspect(*_a):
+            aspect_combo.setEnabled(lock_chk.isChecked())
+            _asp_other.setEnabled(lock_chk.isChecked())
+            _asp_other.setVisible(aspect_combo.currentData() == "other")
+        _asp_other.editingFinished.connect(
+            lambda: _asp_other.setText(_asp_value()))
         _row("Proportions", lock_chk, _cap("W:H", 26), aspect_combo,
-             key="aspect")
+             _asp_other, key="aspect")
+        lock_chk.toggled.connect(_sync_aspect)
+        aspect_combo.currentIndexChanged.connect(_sync_aspect)
+        _sync_aspect()
         _asp_hint = QLabel(
             "Or drag a corner of the plot directly (hover to see the "
             "handles) — sets a custom proportion, same as picking one here.")
@@ -56162,6 +59286,7 @@ class MainWindow(QMainWindow):
         legend_chk = QCheckBox("Show legend")
         legend_chk.setStyleSheet("QCheckBox { font-size: 12px; }")
         legend_chk.setChecked(bool(style.get("legend_show", True)))
+        legend_chk.setObjectName("p5LegendShow")     # ver `_p5s_legend_on`
         _row("Show", legend_chk)
         # (Tamaño y tipo de letra de la leyenda: en Text & fonts, 2026-10-14.)
         # Fix 2026-09-23 (reporte de Guillermo): con Color by = rampa la
@@ -56236,18 +59361,22 @@ class MainWindow(QMainWindow):
         legend_place = QComboBox()
         legend_place.setMinimumWidth(150)
         self._apply_combo_style(legend_place, font_size=12)
-        for _lbl, _v in (("Inside the plot (drag it)", "inside"),
+        for _lbl, _v in (("Automatic", "auto"),
+                         ("Inside the plot (drag it)", "inside"),
                          ("Above the plot", "above"),
                          ("Below the plot", "below"),
                          ("Right of the plot", "right")):
             legend_place.addItem(_lbl, _v)
-        _lp0 = str(style.get("legend_placement", "inside"))
+        _lp0 = str(style.get("legend_placement") or "auto")
         for _pi in range(legend_place.count()):
             if legend_place.itemData(_pi) == _lp0:
                 legend_place.setCurrentIndex(_pi)
                 break
         legend_place.setToolTip(
             "Where the legend box goes.\n"
+            "• Automatic — inside where it covers nothing; if there is no "
+            "free spot, below the plot. Drag it and it stays where you leave "
+            "it.\n"
             "• Inside — within the frame; drag it wherever you like.\n"
             "• Above / Below — a horizontal box outside the plot, split into "
             "as many rows as it needs. In a stacked plot it sits above (or "
@@ -56573,46 +59702,57 @@ class MainWindow(QMainWindow):
             result = {
                 "font_family": font_combo.currentData(),
                 "marker_shape": shape_combo.currentData(),
-                "marker_size": _num(marker_sz, float),
-                "marker_alpha": _num(marker_alpha, float),
+                "marker_size": _style_clamp(
+                     "marker_size", _num(marker_sz, float)),
+                "marker_alpha": _style_clamp(
+                     "marker_alpha", _num(marker_alpha, float)),
                 "grid_style": grid_style_combo.currentData(),
-                "frame_width": _num(frame_w, float),
+                "frame_width": _style_clamp(
+                     "frame_width", _num(frame_w, float)),
                 "frame_sides": {k: c.isChecked()
                                 for k, c in side_chks.items()},
                 "lock_aspect": lock_chk.isChecked(),
-                "aspect_wh": aspect_combo.currentData(),
+                "aspect_wh": _asp_value(),
                 "log_format": logfmt_combo.currentData(),
                 "log_minor_labels": logminor_chk.isChecked(),
                 "color_by": colorby_combo.currentData(),
                 "legend_samples": legend_samp_chk.isChecked(),
                 "sample_styles": samp,
                 "title": style.get("title"),
-                "title_size": _num(title_sz, int),
+                "title_size": _style_clamp(
+                     "title_size", _num(title_sz, int)),
                 "title_show": title_show_chk.isChecked(),
                 "xlabel": style.get("xlabel"),
-                "xlabel_size": _num(xlabel_sz, int),
+                "xlabel_size": _style_clamp(
+                     "xlabel_size", _num(xlabel_sz, int)),
                 "ylabel": style.get("ylabel"),
-                "ylabel_size": _num(ylabel_sz, int),
+                "ylabel_size": _style_clamp(
+                     "ylabel_size", _num(ylabel_sz, int)),
                 "xmin": _num(xmin_e), "xmax": _num(xmax_e),
                 "ymin": _num(ymin_e), "ymax": _num(ymax_e),
                 "age_min": _num(agemin_e), "age_max": _num(agemax_e),
                 "xtick_step": _num(xstep_e), "ytick_step": _num(ystep_e),
                 "legend_show": legend_chk.isChecked(),
-                "legend_size": _num(legend_sz, int),
+                "legend_size": _style_clamp(
+                     "legend_size", _num(legend_sz, int)),
                 "legend_font_family": legend_font.currentData(),
-                "legend_markerscale": _num(legend_mscale),   # T16
+                "legend_markerscale": _style_clamp(
+                     "legend_markerscale", _num(legend_mscale)),   # T16
                 "legend_placement": legend_place.currentData(),
+                "legend_place_v": 2,      # "inside" = elegido, no de fábrica
                 "legend_stack_vertical": bool(
                     style.get("legend_stack_vertical")),
                 "legend_align": legend_align.currentData(),        # 5b
                 "legend_frame": legend_frame_chk.isChecked(),      # L4
                 "legend_frame_color": _lf_col[0],
-                "legend_frame_lw": _num(legend_frame_lw),
+                "legend_frame_lw": _style_clamp(
+                     "legend_frame_lw", _num(legend_frame_lw)),
 
                 "legend_hidden": _lhidden,
                 "legend_rename": _lrename,
                 "grid_show": grid_chk.isChecked(),
-                "tick_size": _num(tick_sz, int),
+                "tick_size": _style_clamp(
+                     "tick_size", _num(tick_sz, int)),
             }
             # Ola 3 (T19): el estado POR VISTA (§57 posición de leyenda, §58
             # rótulos, §59 anotaciones) vive en "views" — el resultado REEMPLAZA
@@ -56648,7 +59788,8 @@ class MainWindow(QMainWindow):
                 # posición arrastrada vive en "views" (que se preserva entera).
                 "legend":  ("legend_show", "legend_size", "legend_markerscale",
                             "legend_hidden", "legend_rename",
-                            "legend_placement", "legend_font_family",
+                            "legend_placement", "legend_place_v",
+                            "legend_font_family",
                             "legend_stack_vertical", "legend_frame",
                             "legend_frame_color", "legend_frame_lw",
                             "legend_align"),
@@ -56832,6 +59973,13 @@ class MainWindow(QMainWindow):
                 ax.figure.canvas._p5_scope_sig = self._p5_scope_signature()
             except Exception:
                 pass
+        # 2027-01-01: con "Automatic" (§179) la leyenda puede ir fuera aunque no
+        # haya ningún ajuste guardado. Este atajo no la quitaba: al pasar de
+        # Radial a Age distribution quedaba la del Radial.
+        if (not style and ax.figure.axes and ax is ax.figure.axes[0]
+                and not getattr(self, "_concordia_inset_active", False)
+                and not getattr(self, "_wmean_inset_active", False)):
+            self._clear_figure_legend(ax.figure)
         if not style:
             # §57: aunque no haya overrides guardados, la leyenda debe ser
             # arrastrable (la 1ª vez el estilo del tab suele venir vacío).
@@ -56915,9 +60063,20 @@ class MainWindow(QMainWindow):
         if not _is_inset and (
                 leg is not None or (ax.figure.axes and ax is ax.figure.axes[0])):
             self._clear_figure_legend(ax.figure)
-        _place = str(style.get("legend_placement", "inside"))
+        _place = str(style.get("legend_placement") or "auto")
         if _place not in self._LEGEND_PLACEMENTS:
-            _place = "inside"
+            _place = "auto"
+        if _place == "auto":
+            # Dentro mientras haya un hueco; si no, debajo (lo decidió
+            # `_p5_auto_legend` al ver el dibujo anterior terminado).
+            _mine = (self._p5_view_state(
+                style_key, view_key=getattr(ax, "_zirclock_view_key", None))
+                if style_key else {})
+            _place = ("below" if not _is_inset and style_key
+                      and not (_mine.get("legend_loc")
+                               or _mine.get("legend_bbox"))
+                      and self._p5_auto_key(style_key, ax)
+                      in self._p5_auto_out() else "inside")
         # Columnas elegidas con clic derecho sobre la leyenda (2026-09-27).
         _ncol_pref = (0 if _is_inset or not style_key
                       else self._legend_ncol_pref(
@@ -56935,7 +60094,8 @@ class MainWindow(QMainWindow):
             _h = list(getattr(leg, "legend_handles", None)
                       or getattr(leg, "legendHandles", []) or [])
             _l = [_t.get_text() for _t in leg.get_texts()]
-            _hidden = set(style.get("legend_hidden") or [])
+            _hidden = (set(style.get("legend_hidden") or [])
+                       | self._set_legend_hidden(style_key, _l))
             _rename = style.get("legend_rename") or {}
             _fs = (style.get("legend_size")
                    or (leg.get_texts()[0].get_fontsize()
@@ -56983,7 +60143,9 @@ class MainWindow(QMainWindow):
                 if style_key else {})
             _loc = _vs.get("legend_loc")
             _bbox = _vs.get("legend_bbox")
-            _hidden = set(style.get("legend_hidden") or [])
+            _hidden = (set(style.get("legend_hidden") or [])
+                       | self._set_legend_hidden(
+                           style_key, [_t.get_text() for _t in leg.get_texts()]))
             _rename = style.get("legend_rename") or {}
             # T16 (2026-07-17): la escala de símbolo también dispara el re-armado
             # (markerscale es un parámetro de CONSTRUCCIÓN de legend() → no se
@@ -57282,7 +60444,7 @@ class MainWindow(QMainWindow):
     # espacio se reserva encogiendo el margen de la figura y guardando el valor
     # previo para restaurarlo — el mismo patrón, ya probado, de la barra de
     # color de la rampa (§64: `subplots_adjust` explícito + restore).
-    _LEGEND_PLACEMENTS = ("inside", "above", "below", "right")
+    _LEGEND_PLACEMENTS = ("auto", "inside", "above", "below", "right")
 
     def _clear_figure_legend(self, fig):
         """Quita la leyenda de figura que pusimos y devuelve el margen. Se
@@ -57331,6 +60493,199 @@ class MainWindow(QMainWindow):
                 tx.set_fontsize(fs)
             if fam:
                 tx.set_fontfamily(fam)
+
+    # ── "Automatic": la leyenda nunca encima de los datos (2027-01-01) ────────
+    def _p5_auto_out(self):
+        """{clave de vista: firma} de las leyendas automáticas que no caben
+        dentro y van debajo del gráfico (la firma, para no volver a medirlo
+        mientras nada cambie). No se guarda en el proyecto."""
+        return self.__dict__.setdefault("_p5_auto_out_d", {})
+
+    def _p5_auto_key(self, style_key, ax):
+        return (bool(getattr(self, "_compose_render_active", False)),
+                self.current_project, style_key,
+                getattr(ax, "_zirclock_view_key", None)
+                or self._p5_view_key(style_key))
+
+    @staticmethod
+    def _legend_obstacles(ax, leg):
+        """Lo dibujado que una leyenda taparía, en píxeles: (trazos, puntos).
+        Un trazo es (Path, ¿relleno?, caja); un campo de fondo (más de un
+        cuarto del gráfico) cuenta sólo por su contorno."""
+        import numpy as np
+        from matplotlib.collections import Collection
+        from matplotlib.lines import Line2D
+        from matplotlib.patches import Patch
+        from matplotlib.path import Path
+        rend = ax.figure.canvas.get_renderer()
+        box = ax.get_window_extent(rend)
+        big = 0.25 * box.width * box.height
+        paths, pts = [], []
+
+        def _rect(bb):
+            paths.append((Path([(bb.x0, bb.y0), (bb.x1, bb.y0),
+                                (bb.x1, bb.y1), (bb.x0, bb.y1),
+                                (bb.x0, bb.y0)]), True, bb))
+
+        def _add(path, tr, filled):
+            path = tr.transform_path(path)
+            if not len(path.vertices):
+                return
+            bb = path.get_extents()
+            if np.isfinite(bb.get_points()).all() and bb.overlaps(box):
+                paths.append((path, filled and bb.width * bb.height < big, bb))
+
+        for a in list(ax._children) + list(ax.child_axes):
+            if a is leg or not a.get_visible():
+                continue
+            try:
+                if isinstance(a, Line2D):
+                    if str(a.get_linestyle()).lower() not in ("none", "", " "):
+                        _add(a.get_path(), a.get_transform(), False)
+                    if str(a.get_marker()).lower() not in ("none", "", " "):
+                        pts.append(a.get_transform().transform(
+                            np.asarray(a.get_xydata(), float)))
+                elif isinstance(a, Patch):
+                    _add(a.get_path(), a.get_transform(), True)
+                elif isinstance(a, Collection):
+                    off = np.ma.filled(np.ma.asarray(
+                        a.get_offsets(), float), np.nan).reshape(-1, 2)
+                    if len(off) and not (len(off) == 1 and not off.any()):
+                        pts.append(a.get_offset_transform().transform(off))
+                    else:
+                        fill = len(a.get_facecolor()) > 0
+                        for q in a.get_paths():
+                            _add(q, a.get_transform(), fill)
+                else:               # textos, notas, insets
+                    if hasattr(a, "get_text") and not a.get_text():
+                        continue
+                    bb = a.get_window_extent(rend)
+                    if bb.width > 0 and bb.overlaps(box):
+                        _rect(bb)
+            except Exception:
+                continue
+        pts = np.concatenate(pts) if pts else np.empty((0, 2))
+        return paths, pts
+
+    @staticmethod
+    def _legend_covers(bb, obstacles):
+        from matplotlib.transforms import Bbox
+        paths, pts = obstacles
+        bb = Bbox.from_extents(bb.x0 - 3, bb.y0 - 3, bb.x1 + 3, bb.y1 + 3)
+        if len(pts) and ((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1)
+                         & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any():
+            return True
+        return any(ext.overlaps(bb) and q.intersects_bbox(bb, filled=fill)
+                   for q, fill, ext in paths)
+
+    def _sbs_legend_room(self, style_key):
+        """Side-by-side inclinado (o con "Keep curve shape"): su ángulo se
+        calcula con el tamaño FINAL del recuadro, y la leyenda de fuera se
+        coloca después. Anota las pulgadas que se lleva; True = cambiaron y
+        hay que redibujar contándolas."""
+        if style_key != "concordia_style":
+            return False
+        cfg = ((self.projects.get(self.current_project) or {})
+               .get("panel5_config") or {})
+        if (not cfg.get("concordia_sbs_on") or cfg.get("concordia_tw_stack")
+                or not (float(cfg.get("concordia_sbs_tilt") or 0.0)
+                        or cfg.get("concordia_sbs_keep_shape"))):
+            return False
+        fig = self._concordia_canvas.figure
+        prev, sp = getattr(fig, "_zirclock_legend_restore", None), \
+            fig.subplotpars
+        room = (0.0, 0.0)
+        if prev and getattr(fig, "legends", None):
+            W, H = fig.get_size_inches()
+            g = {k: prev.get(k, getattr(sp, k))
+                 for k in ("left", "right", "bottom", "top")}
+            room = (((g["right"] - g["left"]) - (sp.right - sp.left)) * W,
+                    ((g["top"] - g["bottom"]) - (sp.top - sp.bottom)) * H)
+        old = getattr(fig, "_zirclock_sbs_leg_in", None) or (0.0, 0.0)
+        fig._zirclock_sbs_leg_in = room
+        return max(abs(a - b) for a, b in zip(room, old)) > 0.01
+
+    def _p5_auto_legend(self, style_key):
+        """"Placement: Automatic" (pedido de Guillermo, 2027-01-01: la leyenda
+        de los sets caía encima del gráfico). Con el diagrama ya dibujado: se
+        queda donde está si no tapa nada; si tapa, va a la primera esquina o
+        lado libre; y si no hay hueco, DEBAJO del gráfico. Una leyenda
+        arrastrada a mano no se toca. True = hay que redibujar."""
+        style = self._p5_style(style_key)
+        if (str(style.get("legend_placement") or "auto") != "auto"
+                or not style.get("legend_show", True)):
+            return False
+        canvas = getattr(self, self._P5_TEXT_CANVAS.get(style_key, ""), None)
+        if canvas is None:
+            return False
+        fig, out = canvas.figure, self._p5_auto_out()
+
+        def _sig(ax, leg):
+            def _r(v):
+                return float(f"{v:.3g}")
+            return (tuple(t.get_text() for t in leg.get_texts()),
+                    round(float(fig.get_size_inches()[0]), 0),
+                    tuple(_r(v) for v in (*ax.get_xlim(), *ax.get_ylim())))
+
+        for lg in list(getattr(fig, "legends", [])):
+            ax = getattr(lg, "_zirclock_host", None)
+            key = self._p5_auto_key(style_key, ax) if ax is not None else None
+            if key not in out:
+                continue
+            sig = _sig(ax, lg)
+            if out[key] is None:                 # recién puesta debajo
+                out[key] = sig
+            elif out[key] != sig:                # algo cambió: ¿ya cabe?
+                del out[key]
+                return True
+            return False
+        for ax in fig.axes:
+            leg = ax.get_legend()
+            if (leg is None or not leg.get_visible()
+                    or getattr(leg, "_zirclock_textonly", False)):
+                continue
+            vs = self._p5_view_state(
+                style_key, view_key=getattr(ax, "_zirclock_view_key", None))
+            if vs.get("legend_loc") or vs.get("legend_bbox"):
+                continue
+            rend = canvas.get_renderer()
+            obs = self._legend_obstacles(ax, leg)
+            bb, box = leg.get_window_extent(rend), ax.get_window_extent(rend)
+            if getattr(leg, "_bbox_to_anchor", None) is not None:
+                # El diagrama la puso fuera a propósito (Radial): se queda,
+                # salvo que caiga sobre las barras de color o no quepa.
+                if (bb.x1 <= fig.bbox.x1 and bb.y1 <= fig.bbox.y1
+                        and not any(bb.overlaps(a.get_window_extent(rend))
+                                    for a in fig.axes if a is not ax)):
+                    continue
+                out[self._p5_auto_key(style_key, ax)] = None
+                return True
+            if (bb.x0 >= box.x0 and bb.x1 <= box.x1 and bb.y0 >= box.y0
+                    and bb.y1 <= box.y1 and not self._legend_covers(bb, obs)):
+                continue
+            from matplotlib.transforms import Bbox
+            pad = rend.points_to_pixels(leg.borderaxespad * leg._fontsize)
+            w, h = bb.width, bb.height
+            xs = {"left": box.x0 + pad, "right": box.x1 - pad - w,
+                  "center": (box.x0 + box.x1 - w) / 2}
+            ys = {"upper": box.y1 - pad - h, "lower": box.y0 + pad,
+                  "center": (box.y0 + box.y1 - h) / 2}
+            if w + 2 * pad < box.width and h + 2 * pad < box.height:
+                for v, k in (("upper", "right"), ("upper", "left"),
+                             ("lower", "right"), ("lower", "left"),
+                             ("center", "right"), ("center", "left"),
+                             ("upper", "center"), ("lower", "center")):
+                    if not self._legend_covers(Bbox.from_bounds(
+                            xs[k], ys[v], w, h), obs):
+                        leg.set_loc(f"{v} {k}")
+                        break
+                else:
+                    out[self._p5_auto_key(style_key, ax)] = None
+                    return True
+                continue
+            out[self._p5_auto_key(style_key, ax)] = None
+            return True
+        return False
 
     def _place_figure_legend(self, ax, handles, labels, kw, where,
                              stack_vertical=False, ncol=None, layout=None,
@@ -57773,12 +61128,15 @@ class MainWindow(QMainWindow):
             try:
                 # Solo los ejes del borde que importa: medir los 24 de un
                 # apilado en cada dibujo costaría sin cambiar el resultado.
+                # El gráfico DUEÑO siempre: su rótulo de eje X baja más que
+                # las barras chicas que cuelgan de un side-by-side.
+                _own = [lg._zirclock_host for lg in legs]
                 if where == "below":
-                    cand = sorted(axes, key=lambda a: a.get_position().y0)[:3]
+                    cand = sorted(axes, key=lambda a: a.get_position().y0)[:3] + _own
                     ys = [a.get_tightbbox(renderer).y0 for a in cand]
                     edges[where] = min(ys) / H if ys else None
                 else:
-                    cand = sorted(axes, key=lambda a: -a.get_position().y1)[:3]
+                    cand = sorted(axes, key=lambda a: -a.get_position().y1)[:3] + _own
                     ys = [a.get_tightbbox(renderer).y1 for a in cand]
                     edges[where] = max(ys) / H if ys else None
             except Exception:
@@ -58324,7 +61682,7 @@ class MainWindow(QMainWindow):
         text = (str(text).replace(" ± ", "\u00a0±\u00a0")
                 .replace("n = ", "n\u00a0=\u00a0")
                 .replace(" = ", "\u00a0= ")
-                .replace(" Ma", "\u00a0Ma")
+                .replace(" Ma", "\u00a0Ma").replace(" (1σ)", "\u00a0(1σ)")
                 .replace("MSWD ", "MSWD\u00a0")
                 .replace(" of ", "\u00a0of\u00a0"))
         out = []
@@ -59365,6 +62723,10 @@ class MainWindow(QMainWindow):
                     continue
                 if id(t) in drag:
                     items.append((t, f"lbl:{drag[id(t)]}", vk, "text"))
+                    continue
+                if getattr(t, "_p5_cbkey", None):
+                    # Nombre de un set (o la variable) en las barras chicas.
+                    items.append((t, t._p5_cbkey, vk, "text"))
                     continue
                 o = getattr(t, "_p5_orig_text", t.get_text())
                 nk = "txt:" + self._p5_text_norm(o)
@@ -61815,6 +65177,14 @@ class MainWindow(QMainWindow):
                 _c = (_it.get("content") or {}).get("content")
                 if isinstance(_c, dict):
                     _ren_content(_c)
+        # 2026-12-22 (hallado al renombrar un proyecto real): y en el
+        # contenido guardado de cada perfil POR MUESTRA, donde la rampa por
+        # muestra seguía llevando el nombre viejo.
+        for _profs in (p5.get("sample_profiles") or {}).values():
+            for _prof in (_profs or {}).values():
+                _c = _prof.get("content") if isinstance(_prof, dict) else None
+                if isinstance(_c, dict):
+                    _ren_content(_c)
         # Rótulos arrastrados cuya clave lleva la muestra (§58/§70/§113).
         _speak = f"speak_{old_name}_"
         for st in p5.values():
@@ -63652,8 +67022,11 @@ class MainWindow(QMainWindow):
         value_row.addStretch()
         cutoff_layout.addLayout(value_row)
         content.addWidget(cutoff_container)
+        err_combo = self._add_error_type_row(
+            cutoff_layout, "upb", "the U-Pb ratios and ages")     # R9
         
         content.addSpacing(8)
+        err_out_combo = self._add_error_out_row(cutoff_layout)
         
         # ── ±2σ propagation method ───────────────────────────────────────────
         prop_label = QLabel("±2σ propagation method:")
@@ -64074,6 +67447,7 @@ class MainWindow(QMainWindow):
             ("7_35",      "²⁰⁷Pb/²³⁵U"),
             ("7_6",       "²⁰⁷Pb/²⁰⁶Pb"),
             ("concordia", "Concordia age"),
+            ("pbc",       "²⁰⁶Pb/²³⁸U, common-Pb corrected"),
         ]
         for _id, _label in wmean_source_options:
             wmean_source_combo.addItem(_label)
@@ -64114,6 +67488,31 @@ class MainWindow(QMainWindow):
         _src_note.setStyleSheet(_HINT_QSS)
         wm_sub_layout.addWidget(_src_note)
 
+        # N10 (2026-12-31, pedido de Víctor): decimales de las edades.
+        _dec_row = QHBoxLayout()
+        _dec_row.setContentsMargins(0, 2, 0, 2)
+        _dec_row.setSpacing(8)
+        _dec_lbl = QLabel("Decimals of the ages:")
+        _dec_lbl.setStyleSheet("font-size: 12px; background: transparent;")
+        age_dec_combo = QComboBox()
+        for _t_, _v_ in (("Auto", "auto"), ("0  (15 Ma)", "0"),
+                         ("1  (15.2 Ma)", "1"), ("2  (15.23 Ma)", "2"),
+                         ("3  (15.234 Ma)", "3")):
+            age_dec_combo.addItem(_t_, _v_)
+        self._apply_combo_style(age_dec_combo)
+        age_dec_combo.setCurrentIndex(max(0, age_dec_combo.findData(
+            str(cfg_current.get("age_decimals", "auto")))))
+        age_dec_combo.setToolTip(
+            "How the U-Pb ages and their ±2σ are written in Table 2, Results, "
+            "the\nlegends and labels of the diagrams, and the .xlsx export.\n"
+            "Auto: each place uses its usual decimals. Nothing is rounded in "
+            "the\ncalculations. An uncertainty that would read “± 0” gets "
+            "the decimals it needs.")
+        _dec_row.addWidget(_dec_lbl)
+        _dec_row.addWidget(age_dec_combo)
+        _dec_row.addStretch()
+        wm_sub_layout.addLayout(_dec_row)
+
         # §13 Stage C-ii: exclusión generalizada vía sub-diálogo modal. §7 queda
         # compacto (checkbox maestro + resumen de solo-lectura + botón Configure);
         # toda la elección de criterio vive en _open_wmean_exclusion_dialog. El
@@ -64145,7 +67544,7 @@ class MainWindow(QMainWindow):
             "P, outliers, or any active filter) and the '+ precise' modifier.\n"
             "Independent of 'Flag reliable ages'.\n\n"
             "The exclusion is not limited to the mean: excluded analyses are\n"
-            "also left out of the Concordia diagram and of every other Panel 5\n"
+            "also left out of the Concordia diagram and of every other\n"
             "plot (age distribution, Ti, Hf, bivariate, tectonic). Each tab can\n"
             "still draw them in grey with its 'Show excluded analyses' option.\n"
             "They stay in Table 2, greyed out, and in the .xlsx export."
@@ -64576,7 +67975,7 @@ class MainWindow(QMainWindow):
         halpin_hfcoh_check.setToolTip(
             "Reports (does NOT change the age) whether the oldest-cluster grains\n"
             "are coherent in initial Hf: mean εHf(t) ± 2σ, MSWD, and how many\n"
-            "overlap within 2σ. Needs Hf isotopy (Hf ▸ Input). Cogenetic grains\n"
+            "overlap within 2σ. Needs Hf isotope data in Table 1. Cogenetic grains\n"
             "share initial Hf (unaffected by Pb-loss); an outlier may flag a\n"
             "xenocryst. Disabled for single-grain clusters."
         )
@@ -64773,7 +68172,7 @@ class MainWindow(QMainWindow):
                     wmean_source_combo.setCurrentIndex(_conc_idx)
                     wmean_source_combo.setEnabled(False)
                     wmean_source_combo.setToolTip(
-                        "Locked to 'Concordia age': the Halpin method (§8) dates "
+                        "Locked to 'Concordia age': the Halpin method dates "
                         "on concordia ages."
                     )
             elif not wmean_source_combo.isEnabled():
@@ -64829,6 +68228,100 @@ class MainWindow(QMainWindow):
         content.addSpacing(4)
         _upb_section("±2σ propagation method", "propagation", [prop_sub])
         _upb_section("U-Pb ages", "ages", [wm_sub])
+        # ── N5 (2026-12-31): corrección de Pb común ──────────────────────────
+        pbc_sub = QWidget()
+        pbc_sub.setObjectName("pbcSub")
+        pbc_sub.setStyleSheet("#pbcSub { background: transparent; }")
+        _pb_l = QVBoxLayout(pbc_sub)
+        _pb_l.setContentsMargins(0, 0, 0, 0)
+        _pb_l.setSpacing(4)
+        pbc_check = QCheckBox("Correct the ²⁰⁶Pb/²³⁸U ages (²⁰⁷Pb method)")
+        pbc_check.setObjectName("pbcCheck")
+        pbc_check.setStyleSheet("QCheckBox { font-size: 12px; }")
+        pbc_check.setChecked(bool(cfg_current.get("pbc_enabled", False)))
+        pbc_check.setToolTip(
+            "Moves each analysis along the line that joins it to the common "
+            "Pb\nuntil it meets the concordia (Tera-Wasserburg). It uses the "
+            "ratios you\nalready have: no ²⁰⁴Pb is needed, which in LA-ICP-MS "
+            "is masked by ²⁰⁴Hg.")
+        _pb_l.addWidget(pbc_check)
+        _pb_note = QLabel(
+            "Adds three columns to Table 2 (corrected age, ±2σ and common "
+            "²⁰⁶Pb) and one more age to choose in Weighted mean, Age "
+            "distribution and Bivariate. The measured ages and the "
+            "discordance filters do not change, so a grain excluded as "
+            "discordant stays excluded. It assumes each grain would be concordant without common Pb: do not use it on "
+            "grains with Pb loss or inheritance.")
+        _pb_note.setWordWrap(True)
+        _pb_note.setStyleSheet(_HINT_QSS)
+        _pb_l.addWidget(_pb_note)
+        _pb_opts = QWidget()
+        _pb_opts.setObjectName("pbcOpts")
+        _pb_opts.setStyleSheet("#pbcOpts { background: transparent; }")
+        _pb_ol = QVBoxLayout(_pb_opts)
+        _pb_ol.setContentsMargins(18, 2, 0, 0)
+        _pb_ol.setSpacing(4)
+        _pb_t = QLabel("Composition of the common Pb:")
+        _pb_t.setStyleSheet(_SUBTITLE_QSS)
+        _pb_ol.addWidget(_pb_t)
+        pbc_rb_sk = QRadioButton(
+            "Stacey and Kramers (1975), at the age of each grain")
+        pbc_rb_ty = QRadioButton("Initial ²⁰⁷Pb/²⁰⁶Pb:")
+        _pb_grp = QButtonGroup(dlg)
+        for _i, _rb in enumerate((pbc_rb_sk, pbc_rb_ty)):
+            _rb.setStyleSheet("QRadioButton { font-size: 12px; }")
+            _pb_grp.addButton(_rb, _i)
+        pbc_rb_sk.setToolTip(
+            "Average crustal Pb. Its ²⁰⁷Pb/²⁰⁶Pb carries a 5% uncertainty "
+            "(2σ),\nas in Chew et al. (2011).")
+        pbc_rb_ty.setToolTip(
+            "Measured in cogenetic feldspar or glass, for example. The ± is "
+            "2σ, absolute.")
+        pbc_r76_edit = QLineEdit(str(cfg_current.get("pbc_r76", "") or ""))
+        pbc_r76_2s_edit = QLineEdit(
+            str(cfg_current.get("pbc_r76_2s", "") or ""))
+        pbc_r76_edit.setObjectName("pbcR76")
+        pbc_r76_2s_edit.setObjectName("pbcR76s")
+        pbc_r76_edit.setPlaceholderText("0.84")
+        pbc_r76_2s_edit.setPlaceholderText("0.02")
+        for _e_ in (pbc_r76_edit, pbc_r76_2s_edit):
+            _e_.setFixedWidth(64)
+        (pbc_rb_ty if cfg_current.get("pbc_initial", "sk") == "typed"
+         else pbc_rb_sk).setChecked(True)
+        _pb_ol.addWidget(pbc_rb_sk)
+        _pb_row = QHBoxLayout()
+        _pb_row.setSpacing(6)
+        _pb_pm = QLabel("±")
+        _pb_pm.setStyleSheet("background: transparent; font-size: 12px;")
+        for _w_ in (pbc_rb_ty, pbc_r76_edit, _pb_pm, pbc_r76_2s_edit):
+            _pb_row.addWidget(_w_)
+        _pb_row.addStretch()
+        _pb_ol.addLayout(_pb_row)
+        _pb_bad = QLabel("Type a ratio between 0.2 and 2. Until then, "
+                         "Stacey and Kramers is used.")
+        _pb_bad.setWordWrap(True)
+        _pb_bad.setStyleSheet("color:#c0392b; font-size:11px; "
+                              "background:transparent;")
+        _pb_ol.addWidget(_pb_bad)
+        _pb_l.addWidget(_pb_opts)
+
+        def _sync_pbc(*_a):
+            _pb_opts.setEnabled(pbc_check.isChecked())
+            _ty = pbc_rb_ty.isChecked()
+            pbc_r76_edit.setEnabled(pbc_check.isChecked() and _ty)
+            pbc_r76_2s_edit.setEnabled(pbc_check.isChecked() and _ty)
+            _on, _c0, _sc = self._pbc_settings(
+                {"pbc_initial": "typed" if _ty else "sk",
+                 "pbc_r76": pbc_r76_edit.text(),
+                 "pbc_r76_2s": pbc_r76_2s_edit.text()})
+            _pb_bad.setHidden(not (pbc_check.isChecked() and _ty
+                                   and _c0 is None))
+        pbc_check.toggled.connect(_sync_pbc)
+        _pb_grp.buttonToggled.connect(_sync_pbc)
+        pbc_r76_edit.textChanged.connect(_sync_pbc)
+        pbc_r76_2s_edit.textChanged.connect(_sync_pbc)
+        _sync_pbc()
+        _upb_section("Common-Pb correction", "common_pb", [pbc_sub])
         _upb_section("Discordance (%)", "discordance", [disc_sub])
         for _lbl in (rel_label, ol_label):
             _lbl.setStyleSheet(_SUBTITLE_QSS)
@@ -64855,11 +68348,32 @@ class MainWindow(QMainWindow):
                 proj["panel4_config"] = {}
             cfg = proj["panel4_config"]
         
-            cfg["cutoff"] = cutoff_edit.text().strip() or "1500"
+            # 2026-12-30: el validador deja pasar "1,200" y "5,5"; se guardaban
+            # así, el cálculo no los entendía y usaba 1500 y 10 SIN avisar.
+            _cut = "".join(ch for ch in cutoff_edit.text() if ch.isdigit())
+            cfg["cutoff"] = str(min(int(_cut), 4600)) if _cut else "1500"
+
+            def _pct(edit):
+                try:
+                    v = f"{abs(_typed_float(edit.text())):g}"
+                except ValueError:
+                    v = "10"
+                if edit.text().strip() and edit.text().strip() != v:
+                    edit.setText(v)          # que se vea lo que se usó
+                return v
+            if cutoff_edit.text().strip() not in ("", cfg["cutoff"]):
+                cutoff_edit.setText(cfg["cutoff"])
             cfg["upb_propagation"] = prop_group.checkedId()
+            cfg["age_decimals"] = age_dec_combo.currentData() or "auto"
+            self._commit_error_type(cfg, "upb", err_combo)          # R9
+            cfg["err_type_out"] = _err_type_ok(err_out_combo.currentData())
+            cfg["pbc_enabled"] = pbc_check.isChecked()              # N5
+            cfg["pbc_initial"] = ("typed" if pbc_rb_ty.isChecked() else "sk")
+            cfg["pbc_r76"] = pbc_r76_edit.text().strip()
+            cfg["pbc_r76_2s"] = pbc_r76_2s_edit.text().strip()
             cfg["disc_mode"] = disc_group.checkedId()
             cfg["compute_concordia"] = compute_conc_check.isChecked()
-            cfg["disc_threshold"] = disc_threshold_edit.text().strip() or "10"
+            cfg["disc_threshold"] = _pct(disc_threshold_edit)
             # §13 Stage C-i: el criterio de concordancia para reliability se DERIVA
             # del checkbox "Use P as concordance test" (colapso del viejo radio
             # excluyente): OVERLAP (P≥5%) solo si se computa concordia Y Use-P está
@@ -64871,7 +68385,7 @@ class MainWindow(QMainWindow):
                 else CONCORDANCE_CRITERION_DISCORDANCE
             )
             cfg["compute_reliability"] = compute_rel_check.isChecked()
-            cfg["precision_threshold"] = precision_threshold_edit.text().strip() or "10"
+            cfg["precision_threshold"] = _pct(precision_threshold_edit)
             # §13 Stage C-i: rechazo de outliers (subido de Panel 5 a Panel 4).
             cfg["reject_outliers"] = reject_ol_check.isChecked()
             cfg["outlier_method"] = "nsigma" if rb_ol_nsig.isChecked() else "mswd"
@@ -65000,7 +68514,7 @@ class MainWindow(QMainWindow):
             "criteria whose filter is active in the U-Pb settings are\n"
             "available.\n\n"
             "An excluded analysis is left out of the weighted mean AND of the\n"
-            "diagrams — Concordia included; each Panel 5 tab can still draw the\n"
+            "diagrams — Concordia included; each diagram can still draw the\n"
             "excluded ones in grey with its 'Show excluded analyses' option."
         )
         intro.setStyleSheet(
@@ -65144,6 +68658,8 @@ class MainWindow(QMainWindow):
         # "entrada" (`_p4_float_dialog` → apply_input); Cancel lo devuelve.
         dlg._p4_input = {"key": "trace", "tabs": None, "note": None,
                          "section": None, "scroll": None, "body": None}
+        err_combo = self._add_error_type_row(
+            content, "trace", "the trace elements (Ti included)")     # R9
         grp_label = QLabel("REE grouping:")
         grp_label.setStyleSheet(
             "color: #0a1a2a; font-size: 13px; font-weight: bold; background: transparent;"
@@ -65269,7 +68785,7 @@ class MainWindow(QMainWindow):
             new_norm_combo.setCurrentIndex(_ni)
         new_norm_combo.setToolTip(
             "Chondrite values used to normalize REE concentrations (Tm omitted).\n"
-            "Used by Table 2 (anomalies, REEₙ) and the Panel 5 REE spider.")
+            "Used by Table 2 (anomalies, REEₙ) and the REE diagram.")
         self._apply_combo_style(new_norm_combo, font_size=12)
         norm_row.addWidget(new_norm_combo)
         norm_row.addStretch()
@@ -65293,6 +68809,7 @@ class MainWindow(QMainWindow):
                 key: cb.isChecked() for key, cb in new_ratio_checks.items()
             }
             cfg["ree_norm"] = new_norm_combo.currentData()    # punto 3
+            self._commit_error_type(cfg, "trace", err_combo)  # R9
 
             # Etapa 3-ii: cambió la DEFINICIÓN del cálculo → modelo obsoleto.
             self.calc_results_stale = True
@@ -65365,6 +68882,8 @@ class MainWindow(QMainWindow):
         _rule.setWordWrap(True)
         _rule.setStyleSheet(_HINT_QSS)   # Ola 17 · L13
         content.addWidget(_rule)
+        err_combo = self._add_error_type_row(
+            content, "hf", "the Hf isotopes (and of the age for Hf)")  # R9
         content.addSpacing(4)
 
         # ── Age to use for εHf(t) calculation ────────────────────────────────
@@ -65574,7 +69093,7 @@ class MainWindow(QMainWindow):
             hf_excl_check.setToolTip(
                 "Blank the age-dependent Hf metrics — εHf(t), "
                 "(¹⁷⁶Hf/¹⁷⁷Hf)sample(t)\nand TDM C* — for analyses excluded "
-                "from the U-Pb weighted mean\n(Panel 4). εHf(0) and the "
+                "from the U-Pb weighted mean.\nεHf(0) and the "
                 "single-stage TDM are age-independent\nand are always kept. "
                 "Off by default."
             )
@@ -65619,6 +69138,7 @@ class MainWindow(QMainWindow):
                                   else _chur_user[0])
             cfg["crustal_lu_hf_choice"] = new_crustal_combo.currentText()
             cfg["tdm_c_model"] = tdm_group.checkedId()
+            self._commit_error_type(cfg, "hf", err_combo)           # R9
             if hf_excl_check is not None:   # §13 E-Hf (solo en modo Calculate)
                 cfg["hf_exclude_upb_excluded"] = hf_excl_check.isChecked()
 
@@ -65744,7 +69264,7 @@ class MainWindow(QMainWindow):
             rb.setStyleSheet("QRadioButton { font-size: 12px; }")
         rb_analytical.setToolTip(
             "σ_T propagated analytically from the ±2se Ti column in Table 1.\n"
-            "Requires 'Include ±2se per element' active in Trace ▸ Input.\n"
+            "Needs values in the ±2se Ti column.\n"
             "Reflects per-analysis instrumental precision."
         )
         rb_population.setToolTip(
@@ -65775,7 +69295,7 @@ class MainWindow(QMainWindow):
         ti_excl_check.setStyleSheet("QCheckBox { font-size: 12px; }")
         ti_excl_check.setChecked(bool(ti_excl_initial))
         ti_excl_check.setToolTip(
-            "Drop analyses excluded from the U-Pb weighted mean (Panel 4) from\n"
+            "Drop analyses excluded from the U-Pb weighted mean from\n"
             "the per-sample / per-set T average and σ_pop. Their per-row T is\n"
             "still shown (T does not depend on the U-Pb age). Off by default."
         )
@@ -65836,8 +69356,7 @@ class MainWindow(QMainWindow):
         rb_analytical.setEnabled(can_analytical)
         if not can_analytical:
             rb_analytical.setToolTip(
-                "Unavailable. Requires Trace Elements + Ti + 'Include ±2se per "
-                "element' to be active in Trace ▸ Input."
+                "Unavailable: the ±2se Ti column of Table 1 is empty."
             )
             # Si Analytical estaba marcado pero ya no es viable, caer a Population
             if ti_uncert_initial == TI_UNCERT_ANALYTICAL:
@@ -65906,9 +69425,43 @@ class MainWindow(QMainWindow):
         fields_row.addWidget(atio2_edit)
         fields_row.addWidget(asio2_lbl)
         fields_row.addWidget(asio2_edit)
+        # R6 (2027-01-01): los mismos valores en todas, de un clic.
+        ti_all_btn = QPushButton("Apply to all samples")
+        ti_all_btn.setObjectName("smallBtn")
+        ti_all_btn.setAutoDefault(False)
+        ti_all_btn.setToolTip(
+            "Copy these P, aTiO₂ and aSiO₂ values to every sample of the\n"
+            "project. You can still change each sample afterwards.")
+        if len(proj["samples"]) < 2:
+            ti_all_btn.hide()        # solo esconder: aún no tiene padre (§112)
+        fields_row.addWidget(ti_all_btn)
         fields_row.addStretch()
         subpanel_layout.addLayout(fields_row)
-        
+        params_warn = QLabel("")
+        params_warn.setWordWrap(True)
+        params_warn.setContentsMargins(8, 0, 0, 0)
+        params_warn.setStyleSheet(
+            "color:#c0392b; font-size:11px; background:transparent;")
+        params_warn.hide()
+        subpanel_layout.addWidget(params_warn)
+
+        def _check_params(*_a):
+            """Aviso al teclear: valor que no es número o fuera de rango."""
+            vals, bad = {}, []
+            for e, k, lbl in ((p_edit, "P", "P"),
+                              (atio2_edit, "aTiO2", "aTiO₂"),
+                              (asio2_edit, "aSiO2", "aSiO₂")):
+                t = e.text().strip()
+                try:
+                    vals[k] = _typed_float(t) if t else None
+                except ValueError:
+                    bad.append(f"{lbl}: '{t}' is not a number")
+            bad += self._ti_param_problems(vals)
+            params_warn.setText(" · ".join(bad))
+            params_warn.setVisible(bool(bad))
+        for _e in (p_edit, atio2_edit, asio2_edit):
+            _e.textChanged.connect(_check_params)
+
         content.addWidget(subpanel)
         
         # Estado mutable del diálogo: qué muestra está mostrándose ahora,
@@ -65922,7 +69475,7 @@ class MainWindow(QMainWindow):
             if text == "":
                 return None
             try:
-                return float(text)
+                return _typed_float(text)
             except ValueError:
                 return None
         
@@ -65965,6 +69518,7 @@ class MainWindow(QMainWindow):
                 v = params.get(key)
                 edit.setText("" if v is None else str(v))
                 edit.blockSignals(False)
+            _check_params()
             state["current_sample"] = name
         
         def _on_sample_changed(name):
@@ -65978,7 +69532,33 @@ class MainWindow(QMainWindow):
             edit.editingFinished.connect(_save_current_sample_params)
         
         sample_combo.currentTextChanged.connect(_on_sample_changed)
-        
+
+        def _params_to_all():
+            """R6: copia los tres campos a todas las muestras; si alguna ya
+            tenía OTROS valores, pregunta antes de pisarlos."""
+            _save_current_sample_params()
+            src = next((s for s in proj["samples"]
+                        if s["name"] == state["current_sample"]), None)
+            if src is None:
+                return
+            new = dict(src.get("thermometry_params") or {})
+            differ = [s["name"] for s in proj["samples"] if s is not src
+                      and any(v is not None and v != new.get(k) for k, v in
+                              (s.get("thermometry_params") or {}).items())]
+            if differ and QMessageBox.question(
+                    dlg, "Apply to all samples",
+                    f"{len(differ)} sample(s) already have other values "
+                    f"({', '.join(differ[:6])}"
+                    f"{'…' if len(differ) > 6 else ''}).\n\n"
+                    "Replace them?") != QMessageBox.StandardButton.Yes:
+                return
+            for s in proj["samples"]:
+                s["thermometry_params"] = dict(new)
+            self.statusBar().showMessage(
+                f"P, aTiO₂ and aSiO₂ copied to {len(proj['samples'])} "
+                "samples", 5000)
+        ti_all_btn.clicked.connect(lambda _c=False: _params_to_all())
+
         # Cargar muestra inicial
         if active_samples:
             sample_combo.setCurrentIndex(0)
@@ -65999,7 +69579,7 @@ class MainWindow(QMainWindow):
             subpanel_layout, "ti",
             (calib_label, uncert_label, ti_ol_label, params_label),
             inner=(calib_row, uncert_sub_layout, ti_ol_layout,
-                   sample_row, fields_row))
+                   sample_row, fields_row, params_warn))
         
         
         # ── Ejecutar diálogo ─────────────────────────────────────────────────
@@ -66215,9 +69795,13 @@ class MainWindow(QMainWindow):
         S.append("")
 
         if upb_on:
+            # 2026-12-30: Monte Carlo muestrea SOLO la razón medida; el texto
+            # decía que incluía las constantes de decaimiento, y no.
             prop = ("analytical uncertainties only"
                     if p4.get("upb_propagation") == PROPAGATION_ANALYTICAL
-                    else "both analytical and decay-constant uncertainties")
+                    else "analytical uncertainties only, propagated by Monte "
+                         f"Carlo simulation ({self._MC_N_SAMPLES:,} trials per "
+                         "date)")
             cutoff = str(p4.get("cutoff", "1500")).strip() or "1500"
             t = [
                 "²⁰⁶Pb/²³⁸U, ²⁰⁷Pb/²³⁵U and ²⁰⁷Pb/²⁰⁶Pb dates were calculated from "
@@ -66226,7 +69810,22 @@ class MainWindow(QMainWindow):
                 f"(λ²³⁸U = {_sci_super(LAMBDA_U238)} a⁻¹, "
                 f"λ²³⁵U = {_sci_super(LAMBDA_U235)} a⁻¹) and a ²³⁸U/²³⁵U ratio of "
                 f"{U238_U235_RATIO} (Hiess et al. 2012{cite('hiess2012')}). "
-                f"Reported age uncertainties incorporate {prop}."]
+                f"Reported age uncertainties are given at the "
+                f"{self._err_out()[0]}σ level"
+                + (", as a percentage of the age," if
+                   self._err_out().endswith("pct") else "")
+                + f" and incorporate {prop}."]
+            _src76 = {(e.get("vrow") or {}).get("r76_source")
+                      for e in (self.calc_results or [])}
+            if "rho" in _src76:
+                t.append(" Where ²⁰⁷Pb/²⁰⁶Pb was not reported, the ratio was "
+                         "derived from ²⁰⁷Pb/²³⁵U and ²⁰⁶Pb/²³⁸U and its "
+                         "uncertainty propagated with their error correlation "
+                         "(ρ).")
+            if "no_rho" in _src76:
+                t.append(" For analyses with neither ²⁰⁷Pb/²⁰⁶Pb nor an error "
+                         "correlation, the ²⁰⁷Pb/²⁰⁶Pb uncertainty was "
+                         "propagated assuming uncorrelated errors (ρ = 0).")
             if p4.get("compute_concordia"):
                 t.append(f" Concordia ages were computed following Ludwig "
                          f"(1998{cite('ludwig1998')}).")
@@ -66239,6 +69838,19 @@ class MainWindow(QMainWindow):
                         f"1998{cite('ludwig1998')}) was ≥ 5%, i.e. when they "
                         "overlap concordia within analytical uncertainty, as "
                         f"recommended by Spencer et al. (2016{cite('spencer2016')}).")
+            _pb_on, _pb_c0, _pb_sc = self._pbc_settings(p4)         # N5
+            if _pb_on:
+                t.append(
+                    " Common-Pb-corrected ²⁰⁶Pb/²³⁸U ages were calculated with "
+                    "the ²⁰⁷Pb method (e.g. Chew et al. "
+                    f"2011{cite('chew2011')}), which assumes concordance of "
+                    "the radiogenic Pb, using "
+                    + (f"an initial ²⁰⁷Pb/²⁰⁶Pb of {_pb_c0:g} ± "
+                       f"{2 * _pb_sc * _pb_c0:.2g} (2σ)."
+                       if _pb_c0 is not None else
+                       "the initial ²⁰⁷Pb/²⁰⁶Pb of the Stacey and Kramers "
+                       f"(1975{cite('stacey1975')}) model at the age of each "
+                       "analysis, with a 5% (2σ) uncertainty."))
             t.append(
                 f" The preferred age of each analysis was taken as the ²⁰⁶Pb/²³⁸U "
                 f"date for ages younger than {cutoff} Ma and the ²⁰⁷Pb/²⁰⁶Pb date "
@@ -66270,8 +69882,12 @@ class MainWindow(QMainWindow):
             grp = {"none": "pooling all analyses", "sample": "per sample",
                    "set": "per user-defined set"}.get(
                        p4.get("wmean_group_means", "set"), "per sample")
+            if (grp == "per user-defined set"
+                    and not self._build_set_assignments()):
+                grp = "per sample"       # sin sets, el grupo ES la muestra
             src = {"best": "preferred", "6_38": "²⁰⁶Pb/²³⁸U", "7_35": "²⁰⁷Pb/²³⁵U",
-                   "7_6": "²⁰⁷Pb/²⁰⁶Pb", "concordia": "concordia"}.get(
+                   "7_6": "²⁰⁷Pb/²⁰⁶Pb", "concordia": "concordia",
+                   "pbc": "common-Pb-corrected ²⁰⁶Pb/²³⁸U"}.get(
                        p4.get("wmean_age_source", "best"), "preferred")
             t.append(f" Weighted mean ages (quoted with their MSWD) were computed "
                      f"{grp} using the {src} age.")
@@ -66306,7 +69922,8 @@ class MainWindow(QMainWindow):
             if _ksrc != p4.get("wmean_age_source", "best"):
                 _kname = {"best": "preferred", "6_38": "²⁰⁶Pb/²³⁸U",
                           "7_35": "²⁰⁷Pb/²³⁵U", "7_6": "²⁰⁷Pb/²⁰⁶Pb",
-                          "concordia": "concordia"}.get(_ksrc, "preferred")
+                          "concordia": "concordia",
+                   "pbc": "common-Pb-corrected ²⁰⁶Pb/²³⁸U"}.get(_ksrc, "preferred")
                 t.append(f" Age distributions were built from the {_kname} "
                          "ages.")
             # (Paso 8: la MDA puede venir del KDE o del Stacked, que tiene
@@ -66320,7 +69937,7 @@ class MainWindow(QMainWindow):
                     f"weighted mean of the youngest cluster of ≥{_mn} analyses "
                     f"whose ages overlap within {_mk:g}σ (YC{_mk:g}σ; Dickinson "
                     f"& Gehrels 2009{cite('dickinson2009')}); uncertainties "
-                    "are 2σ, expanded by √MSWD where the cluster is "
+                    f"are {self._err_out()[0]}σ, expanded by √MSWD where the cluster is "
                     "overdispersed.")
             # 2026-09-26: el diagrama radial (5ª vista de Age distribution).
             if self._kde_diagram(_p5m) == "radial":
@@ -66355,7 +69972,11 @@ class MainWindow(QMainWindow):
                                "Griffin et al. (2002), 0.015"))
             crust_val = CRUSTAL_LU_HF_OPTIONS.get(crust)
             if crust_val is None:
-                crust_val = crust
+                # El combo guarda "autor, valor": la frase quiere el valor.
+                _who, _sep, _val = crust.rpartition(",")
+                crust_val = (f"{_val.strip()} ({_who.strip()})"
+                             if _sep and "Griffin" not in _who
+                             else _val.strip())
             stage = ("with the crustal transition set at the crystallization age t"
                      if p4.get("tdm_c_model", 0) == 0
                      else "with the crustal transition at present day")
@@ -66395,13 +70016,28 @@ class MainWindow(QMainWindow):
             extra = (" Analyses whose Ti contents were flagged as statistical "
                      "outliers (possible Ti-rich inclusions) were excluded from "
                      "the population." if p4.get("ti_reject_outliers") else "")
+            # Los valores que ZirClock SÍ conoce (P, aTiO₂, aSiO₂ de cada
+            # muestra) se escriben; el [hueco] queda sólo si faltan.
+            _smps = [(x["name"], x.get("thermometry_params") or {})
+                     for x in proj.get("samples", []) if x.get("active", True)]
+
+            def _tipar(key, hole, scale=1.0):
+                vals = [(n, d[key] / scale) for n, d in _smps
+                        if d.get(key) is not None]
+                if not vals:
+                    return hole
+                if len({v for _n, v in vals}) == 1:
+                    return f"{vals[0][1]:g}"
+                return ", ".join(f"{v:g} ({n})" for n, v in vals)
             S.append("4. Ti-in-zircon thermometry")
             S.append(
                 "Crystallization temperatures were calculated from zircon Ti "
                 f"concentrations using the calibration of {cal}{cite(cal_k)}, "
-                "assuming a TiO₂ activity (aTiO₂) of [X] and a SiO₂ activity "
-                "(aSiO₂) of [Y]"
-                + (" and a pressure of [Z] GPa" if cal_k == "crisp2023" else "")
+                f"assuming a TiO₂ activity (aTiO₂) of {_tipar('aTiO2', '[X]')}"
+                + (", " if cal_k == "crisp2023" else " and ")
+                + f"a SiO₂ activity (aSiO₂) of {_tipar('aSiO2', '[Y]')}"
+                + (f" and a pressure of {_tipar('P', '[Z]', KBAR_PER_GPA)} GPa"
+                   if cal_k == "crisp2023" else "")
                 + f". Temperature uncertainties were {unc}.{extra}")
             S.append("")
 
@@ -66468,7 +70104,7 @@ class MainWindow(QMainWindow):
         def _save():
             path, _ = QFileDialog.getSaveFileName(
                 dlg, "Save Methods text",
-                f"{self.current_project}_methods.txt", "Text file (*.txt)")
+                f"{_safe_file_name(self.current_project)}_methods.txt", "Text file (*.txt)")
             if not path:
                 return
             if not path.lower().endswith(".txt"):
@@ -66889,7 +70525,7 @@ class MainWindow(QMainWindow):
             cfg = self.projects[self.current_project].get("panel4_config") or {}
             compute_conc = cfg.get("compute_concordia", False) and upb_active
             try:
-                disc_threshold = float(cfg.get("disc_threshold", "10"))
+                disc_threshold = _typed_float(cfg.get("disc_threshold", "10"))
             except (ValueError, TypeError):
                 disc_threshold = 10.0
 
@@ -66914,7 +70550,7 @@ class MainWindow(QMainWindow):
             "compute_reliability", p4_defaults["compute_reliability"]
         ) and upb_active   # HfIn-2b: sin U-Pb no hay veredicto de reliability
         try:
-            precision_threshold = float(
+            precision_threshold = _typed_float(
                 p4_cfg.get("precision_threshold",
                            p4_defaults["precision_threshold"])
             )
@@ -66941,6 +70577,22 @@ class MainWindow(QMainWindow):
                 self.calc_table.setHorizontalHeaderItem(c, QTableWidgetItem(header))
                 self.calc_table.setColumnWidth(c, width)
                 conc_col_map[key] = c
+
+        # ── N5: edad corregida por Pb común — columnas nuevas, junto a las
+        # demás edades; las medidas quedan como están.
+        _pbc_on, _pbc_c0, _pbc_sc = self._pbc_settings(p4_cfg)
+        pbc_col_map = {}
+        if _pbc_on and upb_active:
+            for key, header, width in (
+                    ("age", "Pb-corr.\n6/38 (Ma)", 70),
+                    ("se",  "±2σ\nPb-corr.", 58),
+                    ("f",   "Common\n²⁰⁶Pb (%)", 66)):
+                c = self.calc_table.columnCount()
+                self.calc_table.insertColumn(c)
+                self.calc_table.setHorizontalHeaderItem(
+                    c, QTableWidgetItem(header))
+                self.calc_table.setColumnWidth(c, width)
+                pbc_col_map[key] = c
 
         # ── Reliable age — cierra el bloque de edades U-Pb (Paquete 10.1c) ───
         # Se inserta aquí, después del bloque de concordia y ANTES de cualquier
@@ -67482,7 +71134,8 @@ class MainWindow(QMainWindow):
                         if vrow["disc_t1"] and disc_mode == 0:
                             disc_text = vrow["disc_t1"]
                         else:
-                            disc_text = f"{disc_value:.1f}"
+                            # (+ 0.0 tras redondear: nunca "-0.0")
+                            disc_text = f"{round(disc_value, 1) + 0.0:.1f}"
                     except (ZeroDivisionError, KeyError, TypeError):
                         disc_text = vrow["disc_t1"] if not is_calculate_mode else ""
                 # 2026-09-29: sin la edad que la convención necesita (7/6 o
@@ -67702,10 +71355,10 @@ class MainWindow(QMainWindow):
                             p_val = self._compute_concordance_probability(mswd_val)
 
                             dynamic_cells[conc_col_map["conc_age"]] = (
-                                f"{t_conc_ma:.1f}", ""
+                                f"{t_conc_ma:.{self._age_dec(1)}f}", ""
                             )
                             dynamic_cells[conc_col_map["conc_age_se"]] = (
-                                f"{t_conc_2se:.1f}", ""
+                                f"{t_conc_2se:.{self._age_dec(1)}f}", ""
                             )
                             # Capturar para weighted mean (Paquete 3a): D2 lee
                             # estas variables en vez de la celda formateada,
@@ -67741,6 +71394,42 @@ class MainWindow(QMainWindow):
                                         f"{p_val:.0f}", ""
                                     )
                             conc_rows_with_age += 1
+
+                # ── N5: Pb común (método del ²⁰⁷Pb) ──────────────────────────
+                if has_upb:
+                    for _k in ("pbc", "pbc_se", "pbc_f"):
+                        ages.pop(_k, None)
+                if pbc_col_map and has_upb:
+                    _pr, _pin = None, self._build_concordia_inputs(
+                        vrow, ages, rho_t1)
+                    if _pin is not None:
+                        _u, _m, _su, _sm, _ruv = self._wetherill_to_tw(*_pin)
+                        if _sm is not None:
+                            # y = 1/u: misma correlación con el signo cambiado
+                            _pr = self._pb207_corrected_age(
+                                _pin[1], _m, _pin[3], _sm, -(_ruv or 0.0),
+                                c0=_pbc_c0, sc_rel=_pbc_sc,
+                                seed_ma=ages.get("6_38"))
+                    if _pr is None:
+                        _tip = ("Cannot compute: missing ratios, σ or ρ"
+                                if _pin is None else
+                                "No solution: ²⁰⁷Pb/²⁰⁶Pb is as high as that "
+                                "of the common Pb, or the grain is too "
+                                "discordant for this method")
+                        for _c in pbc_col_map.values():
+                            dynamic_cells[_c] = ("", _tip)
+                    else:
+                        ages["pbc"], ages["pbc_se"], ages["pbc_f"] = _pr
+                        _xd = self._age_dec(1)
+                        dynamic_cells[pbc_col_map["age"]] = (
+                            f"{_pr[0]:.{_xd}f}", "")
+                        dynamic_cells[pbc_col_map["se"]] = (
+                            f"{_pr[1]:.{_xd}f}", "")
+                        dynamic_cells[pbc_col_map["f"]] = (
+                            f"{100.0 * _pr[2]:.1f}",
+                            "Fraction of the ²⁰⁶Pb that is not radiogenic. "
+                            "Slightly negative values are noise around zero."
+                            if _pr[2] < 0 else "")
 
                 # (Weighted mean: los buckets se arman post-loop desde el
                 # modelo, §12 Etapa 2b — ya no se acumula aquí.)
@@ -67795,6 +71484,7 @@ class MainWindow(QMainWindow):
                                           _t1h) or "", "")
 
                 _hf_use_imported = False
+                _hf_whole = {}                    # N10: ver _extract_hf_floats
                 if hf_compute:
                     hf_meas, lu_hf_meas = self._read_hf_meas_from_row(
                         vrow["raw_cells"], dyn_cols_t1
@@ -67828,12 +71518,14 @@ class MainWindow(QMainWindow):
                         # Age used + ±2σ Age used
                         if t_ma is not None:
                             dynamic_cells[hf_col_map["age_used"]] = (
-                                f"{t_ma:.0f}", age_label
+                                f"{t_ma:.{self._age_dec(0)}f}", age_label
                             )
+                            _hf_whole["age_used"] = f"{t_ma:.0f}"
                             if t_2se is not None and t_2se > 0:
                                 dynamic_cells[hf_col_map["age_used_se"]] = (
-                                    f"{t_2se:.0f}", age_label
+                                    f"{t_2se:.{self._age_dec(0)}f}", age_label
                                 )
+                                _hf_whole["age_used_se"] = f"{t_2se:.0f}"
                             else:
                                 dynamic_cells[hf_col_map["age_used_se"]] = (
                                     "", "±2σ not available"
@@ -68121,11 +71813,12 @@ class MainWindow(QMainWindow):
                 # HfIn-2b: sin U-Pb las 6 celdas de edad van vacías (sus
                 # columnas se ocultan en Tabla 2). Con U-Pb, formateo normal.
                 _age_na_tips = {}
+                _adec = self._age_dec(1)          # N10
                 if has_upb:
                     # 2026-09-29: una edad sin solución (7/6 o 7/35 con muy
                     # poco ²⁰⁷Pb) sale "n/a" con su porqué en el tooltip.
                     def _fa(v):
-                        return "n/a" if v is None else f"{v:.1f}"
+                        return "n/a" if v is None else f"{v:.{_adec}f}"
                     _age_cells = {
                         "age_6_38":    _fa(ages['6_38']),
                         "age_6_38_se": _fa(ages['6_38_se']),
@@ -68147,6 +71840,8 @@ class MainWindow(QMainWindow):
                     "age_7_35_se":     _age_cells["age_7_35_se"],
                     "age_7_6":         _age_cells["age_7_6"],
                     "age_na_tips":     _age_na_tips,
+                    "r76_tip":         self._R76_TIPS.get(
+                        vrow.get("r76_source"), ""),
                     "disc_tip":        _disc_tip,
                     "age_7_6_se":      _age_cells["age_7_6_se"],
                     "best_age_label":  best_age_label or "",
@@ -68156,6 +71851,7 @@ class MainWindow(QMainWindow):
                     "flag_conc_disc":  flag_conc_discordant,
                     "flag_disc_disc":  flag_disc_discordant,
                     "dynamic":         dynamic_cells,
+                    "hf_age_whole":    _hf_whole,
                 }
                 # Bug-fix (2026-06-18): fila INVÁLIDA (Analysis ID pero sin edad
                 # U-Pb computable) → CUARENTENA. Blanqueamos las celdas dinámicas
@@ -68716,11 +72412,15 @@ class MainWindow(QMainWindow):
                     _dc = entry["render"]["dynamic"]
                     # Edad usada + ±2σ
                     if _t_ma is not None:
-                        _dc[hf_col_map["age_used"]] = (f"{_t_ma:.0f}", _age_label)
+                        _dc[hf_col_map["age_used"]] = (
+                            f"{_t_ma:.{self._age_dec(0)}f}", _age_label)
+                        _wh = entry["render"].setdefault("hf_age_whole", {})
+                        _wh["age_used"] = f"{_t_ma:.0f}"
                         if _t_2se is not None and _t_2se > 0:
                             _dc[hf_col_map["age_used_se"]] = (
-                                f"{_t_2se:.0f}", _age_label
+                                f"{_t_2se:.{self._age_dec(0)}f}", _age_label
                             )
+                            _wh["age_used_se"] = f"{_t_2se:.0f}"
                         else:
                             _dc[hf_col_map["age_used_se"]] = (
                                 "", "±2σ not available"
@@ -68925,7 +72625,8 @@ class MainWindow(QMainWindow):
         # diagrama y la que decide los outliers; las demás se consultan en
         # Results y en el export.
         _wm_all_sources = ["best", "6_38", "7_35", "7_6"] + (
-            ["concordia"] if compute_conc else [])
+            ["concordia"] if compute_conc else []) + (
+            ["pbc"] if _pbc_on and upb_active else [])
         if wmean_source not in _wm_all_sources:
             _wm_all_sources.append(wmean_source)
         self.calc_wmean_all = {}
@@ -69051,6 +72752,7 @@ class MainWindow(QMainWindow):
             "7_35":      "²⁰⁷Pb/²³⁵U",
             "7_6":       "²⁰⁷Pb/²⁰⁶Pb",
             "concordia": "Concordia age",
+            "pbc":       "²⁰⁶Pb/²³⁸U, common-Pb corrected",
         }
         # §36 Export .xlsx: guardar los resultados por bucket para que la hoja
         # "Weighted mean" del export cuadre número a número con este resumen.
@@ -69182,8 +72884,7 @@ class MainWindow(QMainWindow):
 
         # Restaurar scroll. Qt clampa al rango válido si la tabla nueva es
         # más corta que la anterior, así que no hace falta validar.
-        self.calc_table.verticalScrollBar().setValue(scroll_v)
-        self.calc_table.horizontalScrollBar().setValue(scroll_h)
+        self._restore_table_scroll(self.calc_table, scroll_v, scroll_h)
 
         # ── Desbloquear señales + refresh único ──────────────────────────────
         # Contraparte del blockSignals(True) al inicio. El refresh manual de
@@ -69276,6 +72977,7 @@ class MainWindow(QMainWindow):
         ti_active          = cols.get("ti_active", False)
         ti_col_map         = cols.get("ti_col_map", {})
         ti_show_analytical = cols.get("ti_show_analytical", False)
+        _out_cols = self._t2_error_headers()
 
         # §86-7: mapa fila↔modelo que consume el filtro "Hide filtered-out"
         # (y el conteo de §86-6). Se arma AQUÍ porque el painter es el único
@@ -69373,6 +73075,9 @@ class MainWindow(QMainWindow):
                                 (_base + "\n" + _note) if _base else _note
                             )
 
+            if _out_cols:
+                self._t2_error_cells(row, entry, _out_cols)
+
             # ── Marcado de exclusión del weighted mean (§13, Stage B/C-ii) ────
             # Maquinaria de Stage B; en C-ii la razón se generaliza (discordant /
             # P < 5% / outlier / imprecise, unidas con " + ").
@@ -69425,6 +73130,71 @@ class MainWindow(QMainWindow):
         self._hl_flash_pending = False
         self._hl_flash_artists = []
 
+
+    _T2_AGE_ERR = ("(Ma)", "Conc.", "Pb-corr.", "Hf age")   # tras "±2σ\n"
+
+    def _t2_error_headers(self):
+        """Encabezados de error de Tabla 2 según el tipo de SALIDA. Devuelve
+        {columna: ¿es el error de una edad?} de lo que hay que convertir; {}
+        con ±2σ absoluto. El de fábrica queda en UserRole."""
+        t, out = self.calc_table, {}
+        for c in range(t.columnCount()):
+            it = t.horizontalHeaderItem(c)
+            if it is None:
+                continue
+            base = it.data(Qt.ItemDataRole.UserRole) or it.text()
+            if not base.startswith("±2σ\n"):
+                continue
+            it.setData(Qt.ItemDataRole.UserRole, base)
+            rest = base[4:]
+            is_age = rest in self._T2_AGE_ERR
+            lvl, pct = self._err_head(is_age)
+            txt = (f"{lvl}\n{rest}" if not pct else f"{lvl}\n(%)"
+                   if rest == "(Ma)" else f"{lvl} %\n{rest}")
+            if it.text() != txt:
+                it.setText(txt)
+            out[c] = is_age
+        return {} if self._err_out() == _ERR_DEFAULT else out
+
+    def _t2_error_cells(self, row, entry, cols):
+        """Reescribe los errores de una fila (pintados en ±2σ absoluto) con el
+        tipo de salida. El dato es siempre la columna de la izquierda. Parte
+        del valor sin redondear donde el modelo lo guarda."""
+        t = self.calc_table
+        ag = entry.get("ages") or {}
+        exact = {3: (ag.get("6_38"), ag.get("6_38_se")),
+                 5: (ag.get("7_35"), ag.get("7_35_se")),
+                 7: (ag.get("7_6"), ag.get("7_6_se"))}
+        by_head = {"Conc.": (entry.get("conc_age"), entry.get("conc_2se")),
+                   "Pb-corr.": (ag.get("pbc"), ag.get("pbc_se")),
+                   "T (°C)": (entry.get("ti_t_c"),
+                              entry.get("ti_sigma_t_anal"))}
+        for c, is_age in cols.items():
+            it = t.item(row, c)
+            txt = it.text().strip() if it is not None else ""
+            try:
+                shown = float(txt)
+            except ValueError:
+                continue                       # vacío o "n/a"
+            v, e = exact.get(c) or by_head.get(
+                t.horizontalHeaderItem(c).data(
+                    Qt.ItemDataRole.UserRole)[4:]) or (None, None)
+            dec = len(txt.partition(".")[2])
+            if v is None or e is None:
+                e = shown
+                # La mitad exacta de lo visible; sin cambio de nivel, igual.
+                dec += self._err_out().startswith("1")
+                d_it = t.item(row, c - 1)
+                try:
+                    v = _typed_float(d_it.text())
+                except (AttributeError, ValueError):
+                    v = None
+            if is_age and self._err_out().endswith("pct") and not v:
+                it.setText("")                 # un % sin su dato no existe
+                continue
+            nv, pc, _s = self._err_parts(v, e, is_age)
+            it.setText(self._fmt_pct(nv) if pc else
+                       f"{nv:.{self._dec_nonzero(nv, dec)}f}")
 
     def _t2_fit_class_columns(self):
         """Ola 17 · L17: Position, Texture type y Set se ajustan al texto más
@@ -69710,6 +73480,8 @@ class MainWindow(QMainWindow):
         self.calc_table.setItem(row, 5, QTableWidgetItem(data["age_7_35_se"]))
         self.calc_table.setItem(row, 6, QTableWidgetItem(data["age_7_6"]))
         self.calc_table.setItem(row, 7, QTableWidgetItem(data["age_7_6_se"]))
+        if data.get("r76_tip"):          # R1: con qué Rho se dedujo su ±2σ
+            self.calc_table.item(row, 7).setToolTip(data["r76_tip"])
         # 2026-09-29: las edades sin solución, en gris y con su porqué.
         for _nc, _ntip in (data.get("age_na_tips") or {}).items():
             _nit = self.calc_table.item(row, _nc)
@@ -69911,7 +73683,7 @@ class MainWindow(QMainWindow):
             "Hide age columns in Table 1; ages are computed in Table 2 from\n"
             "²⁰⁶Pb/²³⁸U, ²⁰⁷Pb/²³⁵U, ²⁰⁷Pb/²⁰⁶Pb ratios via Newton-Raphson\n"
             "(Jaffey 1971 decay constants). The propagation method (analytical\n"
-            "vs Monte Carlo) is configured in Panel 4."
+            "vs Monte Carlo) is configured in U-Pb (left rail)."
         )
         self.upb_mode_radio_group.addButton(rb_manual, UPB_MODE_MANUAL)
         self.upb_mode_radio_group.addButton(rb_calc,   UPB_MODE_CALCULATE)
@@ -71918,8 +75690,9 @@ class MainWindow(QMainWindow):
         self._p5_icon_btn(self._pin_id_t1_chk, "pin", label="Pin ID")
         self._pin_id_t1_chk.setCheckable(True)
         self._pin_id_t1_chk.setToolTip(
-            "Pin ID — keep the Analysis ID in the row header so it stays "
-            "visible when you scroll the table sideways.")
+            "Pin ID — freeze the first two columns (round checkbox and "
+            "Analysis ID) so they stay in place when you scroll the table "
+            "sideways.")
         self._pin_id_t1_chk.toggled.connect(self._on_pin_id_t1_toggled)
 
         # 2026-09-30 — los botones de variables (U-Pb · Trace · Textures · Hf)
@@ -71962,10 +75735,6 @@ class MainWindow(QMainWindow):
         pane_layout.addWidget(self.make_separator())
 
         self.data_table = DataTable()
-        # §(1) resaltado del ID pineado: header vertical con pintado propio de la
-        # sección activa (ver _PinIdHeader / calc_table).
-        self.data_table.setVerticalHeader(
-            _PinIdHeader(Qt.Orientation.Vertical, self.data_table))
         # 2026-09-30: encabezado que pinta vacías las franjas de los grupos
         # plegados. Mismas opciones que el que crea QTableView por defecto.
         _hh = _T1HHeader(Qt.Orientation.Horizontal, self.data_table)
@@ -72076,7 +75845,7 @@ class MainWindow(QMainWindow):
             f"<b style='color:{THEME['accent']};'>Sets</b> group analyses for any "
             "calculation that needs aggregation: averaged εHf(t) ages, "
             "per-set Ti-thermometry dispersion, and plot symbology in "
-            "Panel 5. Each analysis can belong to at most one set — if the "
+            "the diagrams. Each analysis can belong to at most one set — if the "
             "ranges of two sets overlap, the set higher in the list wins "
             "(↑ ↓ set the order)."
         )
@@ -72221,7 +75990,7 @@ class MainWindow(QMainWindow):
             _t = ae.text().strip()
             if _t:
                 try:
-                    _al = max(0.0, min(1.0, float(_t)))
+                    _al = max(0.0, min(1.0, _typed_float(_t)))
                 except ValueError:
                     _al = None
             if _al is not None:
@@ -72427,7 +76196,9 @@ class MainWindow(QMainWindow):
                 nm = QLabel(f"  ●  {g['name']}")
                 nm.setStyleSheet(
                     f"color:{g['color']}; font-size:12px; background:transparent;")
+                nm.setObjectName("setNameLbl")
                 nm.setMinimumWidth(96)
+                nm.setToolTip(g["name"])      # un nombre largo se recorta
                 rl.addWidget(nm)
                 # Color: menú (elegir / copiar / pegar).
                 col_b = QPushButton("🎨"); col_b.setObjectName("smallBtn")
@@ -72467,6 +76238,28 @@ class MainWindow(QMainWindow):
                 rl.addWidget(del_b)
                 rl.addStretch()
                 rows_v.insertWidget(rows_v.count() - 1, row)
+            # La ventana se ensancha hasta que "Delete" quepa: a 560 px los
+            # botones de la derecha quedaban cortados desde el primer set.
+            QTimer.singleShot(0, _fit_width)
+
+        def _fit_width():
+            try:
+                names = [x for x in rows_holder.findChildren(QLabel)
+                         if x.objectName() == "setNameLbl"]
+                nw = max([96] + [min(260, x.sizeHint().width())
+                                 for x in names])
+                for x in names:             # botones en columna
+                    x.setFixedWidth(nw)
+                need = 0
+                for x in names:
+                    _rl = x.parentWidget().layout()
+                    _rl.invalidate()        # el ancho nuevo de los nombres
+                    need = max(need, _rl.minimumSize().width())
+                need = min(960, need + 40)
+                if dlg.width() < need:
+                    dlg.resize(need, dlg.height())
+            except RuntimeError:            # el diálogo ya se cerró
+                pass
 
         add_set_btn.clicked.connect(_on_add)
         _refresh_rows()
@@ -73148,7 +76941,7 @@ class MainWindow(QMainWindow):
             if not active_samples:
                 QMessageBox.information(
                     self, "No Active Sample",
-                    "Please activate at least one sample in Panel 1."
+                    "Tick at least one sample in Projects & Samples."
                 )
                 return
             target_sample = active_samples[-1]
@@ -73284,7 +77077,7 @@ class MainWindow(QMainWindow):
         for c in range(n_fixed, self.data_table.columnCount()):
             h_item = self.data_table.horizontalHeaderItem(c)
             if h_item:
-                old_dyn_headers[c] = h_item.text()
+                old_dyn_headers[c] = self._t1_base_header(c) or h_item.text()
 
         # 2b. Conteo de headers que serán ocultados.
         # Política actual (Posición C): apply_variables NO destruye datos.
@@ -73564,13 +77357,13 @@ class MainWindow(QMainWindow):
 
         # 9. Encabezado superior
         self.group_header.set_dynamic_groups(dynamic_groups)
+        self._refresh_t1_error_headers()                         # R9
 
         # 10. Restaurar posición de scroll (Bug 7).
         # Se hace al final para que la tabla ya tenga su nueva altura/ancho
         # totales; intentar restaurar antes no funcionaría porque el rango
         # del scrollbar todavía sería 0.
-        self.data_table.verticalScrollBar().setValue(scroll_v)
-        self.data_table.horizontalScrollBar().setValue(scroll_h)
+        self._restore_table_scroll(self.data_table, scroll_v, scroll_h)
 
         # 11. Status bar: informar resultado del Apply Variables (Posición C).
         # Si hay headers ocultados con datos, indicar al usuario que esos
@@ -73815,6 +77608,17 @@ def _p5_wrap_text_edits():
         @functools.wraps(orig)
         def _w(self, *a, _o=orig, _sk=sk, _n=_n_pos, _va=_varargs, **k):
             r = _o(self, *(a if _va else a[:_n]), **k)
+            # 2027-01-01: "Automatic" — ¿la leyenda tapa algo? (Estable: una
+            # sola construcción; solo se repite cuando cambia la respuesta.)
+            for _i in range(6):
+                try:
+                    _again = (self._sbs_legend_room(_sk)
+                              or self._p5_auto_legend(_sk))
+                except Exception:
+                    _again = False
+                if not _again:
+                    break
+                r = _o(self, *(a if _va else a[:_n]), **k)
 
             # 2026-09-27: primero las ediciones de texto (la leyenda ya está
             # colocada: la puso el builder) y DESPUÉS se ajusta la leyenda de
@@ -73881,6 +77685,97 @@ def _p5_wrap_text_edits():
 _p5_wrap_text_edits()
 
 
+class _ErrorGuard:
+    """R3 (2026-12-30; aprobado por Guillermo el 2027-01-01): un error que
+    nadie previó ya no cierra ZirClock.
+
+    PyQt6 aborta el programa cuando una excepción se escapa de un slot… salvo
+    que `sys.excepthook` no sea el de fábrica. Este la anota en el ☰ Log con
+    su traza y abre UN aviso no modal, con el botón para guardar una copia en
+    otro archivo (el proyecto pudo quedar a medias: no conviene pisar el
+    bueno). El aviso va diferido —el error puede ocurrir a media pintura— y
+    no se repite por el mismo error: uno en un repintado llegaría cien veces.
+    """
+
+    def __init__(self, window):
+        self.window = window
+        self.box = None
+        self._seen = {}                  # firma → veces
+        self._busy = False
+
+    def install(self):
+        sys.excepthook = self
+        return self
+
+    def __call__(self, etype, value, tb):
+        import traceback
+        if issubclass(etype, KeyboardInterrupt):
+            sys.__excepthook__(etype, value, tb)
+            return
+        try:
+            text = "".join(traceback.format_exception(etype, value, tb))
+        except Exception:
+            text = f"{etype.__name__}: {value}"
+        try:                             # en la app empaquetada no hay stderr
+            sys.stderr.write(text)
+        except Exception:
+            pass
+        if self._busy:                   # un error DENTRO de este aviso
+            return
+        self._busy = True
+        try:
+            last = traceback.extract_tb(tb)[-1:] if tb is not None else []
+            sig = (etype.__name__,
+                   (last[0].name, last[0].lineno) if last else None)
+            n = self._seen[sig] = self._seen.get(sig, 0) + 1
+            if n == 1:
+                brief = f"{etype.__name__}: {value}".strip().split("\n")[0]
+                self.window.statusBar().showMessage(
+                    f"⚠ Unexpected error — {brief}")
+                self.window._log_detail(text)
+                QTimer.singleShot(0, lambda: self._show(brief, text))
+        except Exception:
+            pass
+        finally:
+            self._busy = False
+
+    def _show(self, brief, text):
+        try:
+            if self.box is not None and self.box.isVisible():
+                return                   # ya hay un aviso; el resto, al Log
+            box = QMessageBox(self.window)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Unexpected error")
+            box.setText("Something went wrong, but ZirClock is still open.")
+            box.setInformativeText(
+                "The last action may be incomplete. Save a copy of your "
+                "project to a new file before you go on; your current file "
+                f"is not touched.\n\n{brief[:300]}\n\n"
+                "The full report is in ☰ Log.")
+            save = copy_ = None
+            if self.window.current_project:
+                save = box.addButton("Save a copy…",
+                                     QMessageBox.ButtonRole.ActionRole)
+            copy_ = box.addButton("Copy report",
+                                  QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.setModal(False)
+            box.setWindowModality(Qt.WindowModality.NonModal)
+
+            def _clicked(b):
+                if save is not None and b is save:
+                    self.window._save_recovery_copy()
+                elif b is copy_:
+                    QApplication.clipboard().setText(
+                        f"ZirClock {ZIRCLOCK_VERSION} · {sys.platform}\n"
+                        + text)
+            box.buttonClicked.connect(_clicked)
+            self.box = box
+            box.show()
+        except Exception:
+            pass
+
+
 def main():
     qInstallMessageHandler(_qt_message_filter)
     app = _ZirClockApp(sys.argv)
@@ -73907,6 +77802,7 @@ def main():
         app.installEventFilter(app._mac_tooltip_filter)
     window = MainWindow()
     app.main_window = window
+    app._error_guard = _ErrorGuard(window).install()
     window.show()
     # §74: abrir los .zirclock que llegaron ANTES de existir la ventana —
     # del doble-clic que ARRANCÓ la app (QFileOpenEvent temprano, raro pero
